@@ -137,7 +137,7 @@ struct MainWindowAccessor: NSViewRepresentable {
 }
 
 /// Configures the mini-player window so the underlying NSWindow is transparent
-/// and supports dragging by the glass background without a solid titlebar fill.
+/// without hijacking drag gestures inside the queue/drawer area.
 private struct MiniPlayerWindowConfigurator: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView {
         let view = NSView()
@@ -160,7 +160,7 @@ private struct MiniPlayerWindowConfigurator: NSViewRepresentable {
         window.backgroundColor = .clear
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.isMovableByWindowBackground = true
+        window.isMovableByWindowBackground = false
         window.tabbingMode = .disallowed
     }
 }
@@ -222,6 +222,9 @@ extension EnvironmentValues {
 struct TimbreMacApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
+    @State private var newPlaylist = NewPlaylistPrompt()
+    @State private var songInfo = SongInfoPrompt()
+    @State private var deletePrompt = DeleteItemPrompt()
     @State private var spacebarMonitor: Any?
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openWindow) private var openWindow
@@ -238,6 +241,9 @@ struct TimbreMacApp: App {
                 .environment(model.queues)
                 .environment(model.player)
                 .environment(model.history)
+                .environment(newPlaylist)
+                .environment(songInfo)
+                .environment(deletePrompt)
                 .environment(\.lyricsStore, model.lyrics)
                 .environment(\.appNavigation, model.navigation)
                 .environment(\.languageManager, model.language)
@@ -427,6 +433,10 @@ struct TimbreMacApp: App {
                 .environment(model.queues)
                 .environment(model.player)
                 .environment(model.history)
+                .environment(newPlaylist)
+                .environment(songInfo)
+                .environment(deletePrompt)
+                .environment(\.lyricsStore, model.lyrics)
                 .environment(\.appNavigation, model.navigation)
                 .environment(\.languageManager, model.language)
                 .environment(\.locale, model.language.effectiveLocale)
@@ -434,7 +444,7 @@ struct TimbreMacApp: App {
                 .applyTheme(model.theme)
         }
         .windowStyle(.plain)
-        .defaultSize(width: 360, height: 116)
+        .defaultSize(width: 310, height: 148)
         .windowResizability(.contentSize)
     }
 
