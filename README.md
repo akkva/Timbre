@@ -1,12 +1,20 @@
 <div align="center">
 
-# Timbre
+<h1>
+  <picture>
+    <img src="https://github.com/user-attachments/assets/f99c120f-c1f7-40e8-90aa-091af7b62e4f" alt="logo" width="40" height="40" align="top">
+  </picture>
+  Timbre
+</h1>
+
 <p>A fast, lightweight native macOS local music player built with Swift.</p>
+
 <picture>
-<source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/ac5ff942-265e-4146-bb49-3e597fb2f9b9">
-<source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/e3e69a7d-b9d4-494e-964f-71c0e0606e14">
-<img alt="Preview">
+  <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/ac5ff942-265e-4146-bb49-3e597fb2f9b9">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/e3e69a7d-b9d4-494e-964f-71c0e0606e14">
+  <img alt="Preview">
 </picture>
+
 </div>
 
 ## Features
