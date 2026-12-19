@@ -2,7 +2,7 @@
 
 <h1>
   <picture>
-    <img src="https://github.com/user-attachments/assets/f99c120f-c1f7-40e8-90aa-091af7b62e4f" alt="logo" width="40" height="40" align="top">
+    <img src="https://github.com/user-attachments/assets/f99c120f-c1f7-40e8-90aa-091af7b62e4f" width="40" height="40" align="top">
   </picture>
   Timbre
 </h1>
