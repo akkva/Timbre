@@ -33,20 +33,38 @@ struct DesktopLyricsView: View {
         return matchedIndex
     }
 
+    private var currentLine: LyricLine? {
+        guard let lyrics else { return nil }
+        if let idx = activeIndex, lyrics.lines.indices.contains(idx) {
+            return lyrics.lines[idx]
+        }
+        return lyrics.lines.first
+    }
+
     private var currentLineText: String {
         guard let track = player.currentTrack else { return "" }
-        guard let lyrics else { return track.title }
-        if let idx = activeIndex, lyrics.lines.indices.contains(idx) {
-            return lyrics.lines[idx].text
+        guard let currentLine else { return track.title }
+        if !currentLine.text.isEmpty {
+            return currentLine.text
         }
-        return lyrics.lines.first?.text ?? track.title
+        if !currentLine.syllables.isEmpty {
+            return currentLine.syllables.map(\.text).joined()
+        }
+        return ""
+    }
+
+    private var currentSyllables: [LyricSyllable] {
+        guard activeIndex != nil else { return [] }
+        return currentLine?.syllables ?? []
     }
 
     private var nextLineText: String? {
-        guard settings.showTranslation,
-              let lyrics,
-              let idx = activeIndex,
-              idx + 1 < lyrics.lines.count else {
+        guard settings.showTranslation, let lyrics else { return nil }
+        if let translation = currentLine?.translation?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !translation.isEmpty {
+            return translation
+        }
+        guard let idx = activeIndex, idx + 1 < lyrics.lines.count else {
             return nil
         }
         let text = lyrics.lines[idx + 1].text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -91,6 +109,8 @@ struct DesktopLyricsView: View {
             case .dualFlip:
                 DualFlipLyricsSlots(
                     primaryText: currentLineText.isEmpty ? "♪" : currentLineText,
+                    syllables: currentSyllables,
+                    currentTime: player.currentTime,
                     secondaryText: nextLineText,
                     lineKey: lyricAnimationKey,
                     fontSize: settings.fontSize,
@@ -101,6 +121,8 @@ struct DesktopLyricsView: View {
             case .dualFade:
                 DualFadeLyricsView(
                     primaryText: currentLineText.isEmpty ? "♪" : currentLineText,
+                    syllables: currentSyllables,
+                    currentTime: player.currentTime,
                     secondaryText: nextLineText,
                     lineKey: lyricAnimationKey,
                     fontSize: settings.fontSize,
@@ -111,6 +133,8 @@ struct DesktopLyricsView: View {
             case .dualSlideUp:
                 DualSlideUpRollLyricsView(
                     primaryText: currentLineText.isEmpty ? "♪" : currentLineText,
+                    syllables: currentSyllables,
+                    currentTime: player.currentTime,
                     secondaryText: nextLineText,
                     lineKey: lyricAnimationKey,
                     fontSize: settings.fontSize,
@@ -121,7 +145,14 @@ struct DesktopLyricsView: View {
             default:
                 VStack(alignment: settings.alignment.horizontalAlignment, spacing: 4) {
                     AnimatedLyricLine(animation: settings.animation, key: lyricAnimationKey) {
-                        primaryLineView(currentLineText.isEmpty ? "♪" : currentLineText)
+                        DesktopPrimaryLyricText(
+                            text: currentLineText.isEmpty ? "♪" : currentLineText,
+                            syllables: currentSyllables,
+                            currentTime: player.currentTime,
+                            fontSize: settings.fontSize,
+                            accentColor: themeManager.accentColor,
+                            alignment: settings.alignment
+                        )
                     }
                     if let nextLineText {
                         secondaryLineView(nextLineText)
@@ -129,16 +160,6 @@ struct DesktopLyricsView: View {
                 }
             }
         }
-    }
-
-    private func primaryLineView(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: settings.fontSize, weight: .bold))
-            .foregroundStyle(themeManager.accentColor)
-            .shadow(color: .black.opacity(0.8), radius: 5, y: 1)
-            .fixedSize(horizontal: false, vertical: true)
-            .multilineTextAlignment(settings.alignment.textAlignment)
-            .frame(maxWidth: .infinity, alignment: settings.alignment.frameAlignment)
     }
 
     private func secondaryLineView(_ text: String) -> some View {
@@ -197,8 +218,40 @@ struct DesktopLyricsView: View {
     }
 }
 
+private struct DesktopPrimaryLyricText: View {
+    let text: String
+    let syllables: [LyricSyllable]
+    let currentTime: TimeInterval
+    let fontSize: CGFloat
+    let accentColor: Color
+    let alignment: DesktopLyricsAlignment
+
+    private var renderedText: Text {
+        guard !syllables.isEmpty, text != "♪" else {
+            return Text(text).foregroundStyle(accentColor)
+        }
+        return syllables.reduce(Text("")) { partial, syllable in
+            let sung = currentTime >= syllable.start
+            let piece = Text(syllable.text)
+                .foregroundStyle(sung ? accentColor : Color.white.opacity(0.62))
+            return partial + piece
+        }
+    }
+
+    var body: some View {
+        renderedText
+            .font(.system(size: fontSize, weight: .bold))
+            .shadow(color: .black.opacity(0.8), radius: 5, y: 1)
+            .fixedSize(horizontal: false, vertical: true)
+            .multilineTextAlignment(alignment.textAlignment)
+            .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+    }
+}
+
 private struct DualFlipLyricsSlots: View {
     let primaryText: String
+    let syllables: [LyricSyllable]
+    let currentTime: TimeInterval
     let secondaryText: String?
     let lineKey: String
     let fontSize: CGFloat
@@ -212,20 +265,21 @@ private struct DualFlipLyricsSlots: View {
 
     var body: some View {
         VStack(alignment: alignment.horizontalAlignment, spacing: 6) {
-            Text(primaryText)
-                .font(.system(size: fontSize, weight: .bold))
-                .foregroundStyle(accentColor)
-                .shadow(color: .black.opacity(0.8), radius: 5, y: 1)
-                .fixedSize(horizontal: false, vertical: true)
-                .multilineTextAlignment(alignment.textAlignment)
-                .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
-                .opacity(primaryOpacity)
-                .rotation3DEffect(
-                    .degrees(primaryAngle),
-                    axis: (x: 1, y: 0, z: 0),
-                    anchor: .center,
-                    perspective: 0.65
-                )
+            DesktopPrimaryLyricText(
+                text: primaryText,
+                syllables: syllables,
+                currentTime: currentTime,
+                fontSize: fontSize,
+                accentColor: accentColor,
+                alignment: alignment
+            )
+            .opacity(primaryOpacity)
+            .rotation3DEffect(
+                .degrees(primaryAngle),
+                axis: (x: 1, y: 0, z: 0),
+                anchor: .center,
+                perspective: 0.65
+            )
 
             if let secondaryText {
                 Text(secondaryText)
@@ -265,6 +319,8 @@ private struct DualFlipLyricsSlots: View {
 
 private struct DualFadeLyricsView: View {
     let primaryText: String
+    let syllables: [LyricSyllable]
+    let currentTime: TimeInterval
     let secondaryText: String?
     let lineKey: String
     let fontSize: CGFloat
@@ -313,13 +369,14 @@ private struct DualFadeLyricsView: View {
             }
 
             VStack(alignment: alignment.horizontalAlignment, spacing: 4) {
-                Text(currentPrimary.isEmpty ? "♪" : currentPrimary)
-                    .font(.system(size: fontSize, weight: .bold))
-                    .foregroundStyle(accentColor)
-                    .shadow(color: .black.opacity(0.8), radius: 5, y: 1)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .multilineTextAlignment(alignment.textAlignment)
-                    .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+                DesktopPrimaryLyricText(
+                    text: currentPrimary.isEmpty ? "♪" : currentPrimary,
+                    syllables: syllables,
+                    currentTime: currentTime,
+                    fontSize: fontSize,
+                    accentColor: accentColor,
+                    alignment: alignment
+                )
 
                 if let currentSecondary {
                     Text(currentSecondary)
@@ -440,6 +497,8 @@ private struct AnimatedLyricLine<Content: View>: View {
 
 private struct DualSlideUpRollLyricsView: View {
     let primaryText: String
+    let syllables: [LyricSyllable]
+    let currentTime: TimeInterval
     let secondaryText: String?
     let lineKey: String
     let fontSize: CGFloat
@@ -478,21 +537,22 @@ private struct DualSlideUpRollLyricsView: View {
             }
 
             VStack(alignment: alignment.horizontalAlignment, spacing: 4) {
-                Text(displayedPrimary.isEmpty ? "♪" : displayedPrimary)
-                    .font(.system(size: fontSize, weight: .bold))
-                    .foregroundStyle(accentColor)
-                    .shadow(color: .black.opacity(0.8), radius: 5, y: 1)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .multilineTextAlignment(alignment.textAlignment)
-                    .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
-                    .offset(y: (1 - rollProgress) * 24)
-                    .rotation3DEffect(
-                        .degrees((1 - rollProgress) * -32),
-                        axis: (x: 1, y: 0, z: 0),
-                        anchor: .bottom,
-                        perspective: 0.65
-                    )
-                    .opacity(0.45 + 0.55 * Double(rollProgress))
+                DesktopPrimaryLyricText(
+                    text: displayedPrimary.isEmpty ? "♪" : displayedPrimary,
+                    syllables: syllables,
+                    currentTime: currentTime,
+                    fontSize: fontSize,
+                    accentColor: accentColor,
+                    alignment: alignment
+                )
+                .offset(y: (1 - rollProgress) * 24)
+                .rotation3DEffect(
+                    .degrees((1 - rollProgress) * -32),
+                    axis: (x: 1, y: 0, z: 0),
+                    anchor: .bottom,
+                    perspective: 0.65
+                )
+                .opacity(0.45 + 0.55 * Double(rollProgress))
 
                 if let displayedSecondary {
                     Text(displayedSecondary)

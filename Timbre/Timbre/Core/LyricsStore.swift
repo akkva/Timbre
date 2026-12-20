@@ -20,15 +20,27 @@ enum LyricsError: LocalizedError {
 }
 
 /// Finds lyrics for a track using local sources only:
-/// imported copy -> exact sibling .lrc/.txt -> non-recursive folder fuzzy match -> embedded tag.
+/// imported copy -> exact sibling .ttml/.lrcx/.lrc/.txt -> non-recursive folder fuzzy match -> embedded tag.
 struct LyricsStore: Sendable {
     let directory: URL
 
     init(directory: URL) { self.directory = directory }
 
-    private func importedURL(_ trackID: String) -> URL {
+    private static let supportedExtensions = ["ttml", "lrcx", "lrc", "txt"]
+
+    private func importedURL(_ trackID: String, format: LyricsFormat) -> URL {
         let stem = Track.safeCacheStem(for: trackID)
-        return directory.appendingPathComponent("\(stem).lrc")
+        return directory.appendingPathComponent("\(stem).\(format.rawValue)")
+    }
+
+    private func existingImportedURL(_ trackID: String) -> URL? {
+        for format in LyricsFormat.allCases {
+            let url = importedURL(trackID, format: format)
+            if FileManager.default.fileExists(atPath: url.path) {
+                return url
+            }
+        }
+        return nil
     }
 
     func lyrics(
@@ -38,11 +50,13 @@ struct LyricsStore: Sendable {
         trackTitle: String? = nil,
         trackArtist: String? = nil
     ) -> (Lyrics, LyricsSource)? {
-        if let lyrics = read(importedURL(trackID)) { return (lyrics, .imported) }
+        if let imported = existingImportedURL(trackID), let lyrics = read(imported) {
+            return (lyrics, .imported)
+        }
         if let fileURL {
             let base = fileURL.deletingPathExtension()
             var exactURLs: Set<URL> = []
-            for ext in ["lrc", "txt"] {
+            for ext in Self.supportedExtensions {
                 let candidate = base.appendingPathExtension(ext)
                 exactURLs.insert(candidate.standardizedFileURL)
                 if let lyrics = read(candidate) { return (lyrics, .sidecar) }
@@ -57,7 +71,7 @@ struct LyricsStore: Sendable {
             }
         }
         if let embedded {
-            let lyrics = LRCParser.parse(embedded)
+            let lyrics = LyricsDocumentParser.parse(embedded)
             if !lyrics.lines.isEmpty { return (lyrics, .embedded) }
         }
         return nil
@@ -82,7 +96,7 @@ struct LyricsStore: Sendable {
         let audioStem = audioURL.deletingPathExtension().lastPathComponent
         struct ScoredCandidate {
             let fileName: String
-            let isLRC: Bool
+            let formatPriority: Int
             let score: Double
             let lyrics: Lyrics
         }
@@ -92,7 +106,7 @@ struct LyricsStore: Sendable {
             let standardized = child.standardizedFileURL
             if exactURLs.contains(standardized) { continue }
             let ext = child.pathExtension.lowercased()
-            guard ext == "lrc" || ext == "txt" else { continue }
+            guard Self.supportedExtensions.contains(ext) else { continue }
             if let values = try? child.resourceValues(forKeys: [.isDirectoryKey]),
                values.isDirectory == true {
                 continue
@@ -108,9 +122,16 @@ struct LyricsStore: Sendable {
                   let lyrics = read(child) else {
                 continue
             }
+            let priority: Int
+            switch ext {
+            case "ttml": priority = 3
+            case "lrcx": priority = 2
+            case "lrc": priority = 1
+            default: priority = 0
+            }
             candidates.append(ScoredCandidate(
                 fileName: child.lastPathComponent,
-                isLRC: ext == "lrc",
+                formatPriority: priority,
                 score: score,
                 lyrics: lyrics
             ))
@@ -123,8 +144,8 @@ struct LyricsStore: Sendable {
             if lhs.lyrics.isTimed != rhs.lyrics.isTimed {
                 return !lhs.lyrics.isTimed && rhs.lyrics.isTimed
             }
-            if lhs.isLRC != rhs.isLRC {
-                return !lhs.isLRC && rhs.isLRC
+            if lhs.formatPriority != rhs.formatPriority {
+                return lhs.formatPriority < rhs.formatPriority
             }
             return lhs.fileName.localizedCaseInsensitiveCompare(rhs.fileName) == .orderedDescending
         }) else {
@@ -135,16 +156,22 @@ struct LyricsStore: Sendable {
 
     private func read(_ url: URL) -> Lyrics? {
         guard let data = try? Data(contentsOf: url), let text = LRCParser.decode(data) else { return nil }
-        let lyrics = LRCParser.parse(text)
+        let lyrics = LyricsDocumentParser.parse(text, fileExtension: url.pathExtension)
         return lyrics.lines.isEmpty ? nil : lyrics
     }
 
     func hasImported(trackID: String) -> Bool {
-        FileManager.default.fileExists(atPath: importedURL(trackID).path)
+        existingImportedURL(trackID) != nil
+    }
+
+    func importedFormat(trackID: String) -> LyricsFormat? {
+        guard let url = existingImportedURL(trackID) else { return nil }
+        return LyricsFormat(rawValue: url.pathExtension.lowercased()) ?? .lrc
     }
 
     func rawImportedText(trackID: String) -> String? {
-        guard let data = try? Data(contentsOf: importedURL(trackID)) else { return nil }
+        guard let url = existingImportedURL(trackID),
+              let data = try? Data(contentsOf: url) else { return nil }
         return LRCParser.decode(data)
     }
 
@@ -154,14 +181,19 @@ struct LyricsStore: Sendable {
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
         guard let text = LRCParser.decode(data) else { throw LyricsError.unreadable }
-        try saveImportedLyrics(text: text, trackID: trackID)
+        let format = LyricsDocumentParser.detectFormat(text: text, fileExtension: url.pathExtension)
+        try saveImportedLyrics(text: text, trackID: trackID, format: format)
     }
 
-    /// Saves resolved/edited lyrics text into the app's imported store as UTF-8 `.lrc`.
-    func saveImportedLyrics(text: String, trackID: String) throws {
-        guard !LRCParser.parse(text).lines.isEmpty else { throw LyricsError.unreadable }
+    /// Saves resolved/edited lyrics text into the app's imported store as UTF-8 `.lrc`, `.lrcx`, or `.ttml`.
+    func saveImportedLyrics(text: String, trackID: String, format: LyricsFormat? = nil) throws {
+        let resolvedFormat = format ?? LyricsDocumentParser.detectFormat(text: text)
+        guard !LyricsDocumentParser.parse(text, fileExtension: resolvedFormat.rawValue).lines.isEmpty else {
+            throw LyricsError.unreadable
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try Data(text.utf8).write(to: importedURL(trackID), options: .atomic)
+        removeImported(trackID: trackID)
+        try Data(text.utf8).write(to: importedURL(trackID, format: resolvedFormat), options: .atomic)
     }
 
     func canExportSidecar(for audioURL: URL?) -> Bool {
@@ -170,15 +202,20 @@ struct LyricsStore: Sendable {
         return FileManager.default.isWritableFile(atPath: dir.path)
     }
 
-    /// Exports UTF-8 `.lrc` sidecar next to a writable local audio file.
-    func exportSidecarLyrics(text: String, for audioURL: URL) throws {
-        guard !LRCParser.parse(text).lines.isEmpty else { throw LyricsError.unreadable }
+    /// Exports UTF-8 `.lrc`, `.lrcx`, or `.ttml` sidecar next to a writable local audio file.
+    func exportSidecarLyrics(text: String, for audioURL: URL, format: LyricsFormat? = nil) throws {
+        let resolvedFormat = format ?? LyricsDocumentParser.detectFormat(text: text)
+        guard !LyricsDocumentParser.parse(text, fileExtension: resolvedFormat.rawValue).lines.isEmpty else {
+            throw LyricsError.unreadable
+        }
         guard canExportSidecar(for: audioURL) else { throw LyricsError.folderNotWritable }
-        let sidecarURL = audioURL.deletingPathExtension().appendingPathExtension("lrc")
+        let sidecarURL = audioURL.deletingPathExtension().appendingPathExtension(resolvedFormat.rawValue)
         try Data(text.utf8).write(to: sidecarURL, options: .atomic)
     }
 
     func removeImported(trackID: String) {
-        try? FileManager.default.removeItem(at: importedURL(trackID))
+        for format in LyricsFormat.allCases {
+            try? FileManager.default.removeItem(at: importedURL(trackID, format: format))
+        }
     }
 }

@@ -56,6 +56,15 @@ struct LyricsView: View {
         return themeManager.accentColor
     }
 
+    private var allowedImportContentTypes: [UTType] {
+        var types: [UTType] = [.plainText, .text, .xml]
+        if let lrc = UTType(filenameExtension: "lrc") { types.append(lrc) }
+        if let lrcx = UTType(filenameExtension: "lrcx") { types.append(lrcx) }
+        if let ttml = UTType(filenameExtension: "ttml") { types.append(ttml) }
+        types.append(.data)
+        return types
+    }
+
     var body: some View {
         Group {
             if isOverlay {
@@ -108,7 +117,7 @@ struct LyricsView: View {
             }
         }
         .fileImporter(isPresented: $showImporter,
-                      allowedContentTypes: [.plainText, .text, UTType(filenameExtension: "lrc") ?? .data]) { result in
+                      allowedContentTypes: allowedImportContentTypes) { result in
             guard case .success(let url) = result, let id = player?.currentTrack?.id else { return }
             do {
                 try store.importLyrics(from: url, trackID: id)
@@ -157,7 +166,7 @@ struct LyricsView: View {
                 ContentUnavailableView {
                     Label(L10n.tr("No Lyrics"), systemImage: "quote.bubble")
                 } description: {
-                    Text(L10n.tr("Import a .lrc or .txt file for this song, or put one with the same name next to it."))
+                    Text(L10n.tr("Import a .lrc, .ttml, or .txt file for this song, or put one with the same name next to it."))
                 } actions: {
                     Button {
                         showCloudSearch = true
@@ -320,10 +329,17 @@ struct LyricsView: View {
         ScrollView {
             VStack(alignment: lyricHorizontalAlignment, spacing: 10) {
                 ForEach(lyrics.lines) { line in
-                    Text(line.text)
-                        .font(.system(size: plainLyricBaseFontSize))
-                        .multilineTextAlignment(lyricTextAlignment)
-                        .frame(maxWidth: .infinity, alignment: lyricFrameAlignment)
+                    VStack(alignment: lyricHorizontalAlignment, spacing: 3) {
+                        Text(line.text)
+                            .font(.system(size: plainLyricBaseFontSize))
+                        if let translation = line.translation, !translation.isEmpty {
+                            Text(translation)
+                                .font(.system(size: max(12, plainLyricBaseFontSize * 0.8)))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .multilineTextAlignment(lyricTextAlignment)
+                    .frame(maxWidth: .infinity, alignment: lyricFrameAlignment)
                 }
             }
             .padding(24)
@@ -361,11 +377,11 @@ struct LyricsMenuContent: View {
         if let track = player?.currentTrack,
            let fileURL = library?.url(for: track),
            store.canExportSidecar(for: fileURL),
-           let rawText = currentExportableLRCText(for: track.id) {
-            Button(L10n.tr("Save .lrc to Song Folder"), systemImage: "square.and.arrow.down") {
+           let exportPayload = currentExportableLyrics(for: track.id) {
+            Button(L10n.tr("Save lyrics to song folder"), systemImage: "square.and.arrow.down") {
                 do {
-                    try store.exportSidecarLyrics(text: rawText, for: fileURL)
-                    toastManager.show(L10n.tr("Saved .lrc to song folder."), systemImage: "checkmark.circle.fill")
+                    try store.exportSidecarLyrics(text: exportPayload.text, for: fileURL, format: exportPayload.format)
+                    toastManager.show(L10n.tr("Saved lyrics to song folder."), systemImage: "checkmark.circle.fill")
                 } catch {
                     importError = error.localizedDescription
                 }
@@ -427,17 +443,19 @@ struct LyricsMenuContent: View {
         }
     }
 
-    private func currentExportableLRCText(for trackID: String) -> String? {
+    private func currentExportableLyrics(for trackID: String) -> (text: String, format: LyricsFormat)? {
         if let raw = store.rawImportedText(trackID: trackID) {
-            return raw
+            let fmt = store.importedFormat(trackID: trackID) ?? LyricsDocumentParser.detectFormat(text: raw)
+            return (raw, fmt)
         }
         guard let lyrics, !lyrics.lines.isEmpty else { return nil }
-        return lyrics.lines.map { line in
+        let lrcText = lyrics.lines.map { line in
             if let time = line.time {
                 return "\(CloudLyricsFormatter.formatLRCTimestamp(time))\(line.text)"
             }
             return line.text
         }.joined(separator: "\n")
+        return (lrcText, .lrc)
     }
 }
 
@@ -540,24 +558,30 @@ private struct TimedLyricsScrollView: View {
                     }()
                     let lineScale: CGFloat = reduceMotion ? 1.0 : (isCurrent ? 1.02 : (distance <= 1 ? 0.96 : 0.92))
 
-                    Text(line.text.isEmpty ? "♪" : line.text)
-                        .font(.system(size: fontSize, weight: isCurrent ? .bold : .medium))
-                        .foregroundStyle(isCurrent ? accentColor : Color.secondary)
-                        .animation(nil, value: isCurrent)
-                        .opacity(lineOpacity)
-                        .scaleEffect(lineScale, anchor: scaleAnchor)
-                        .multilineTextAlignment(textAlignment)
-                        .frame(maxWidth: .infinity, alignment: frameAlignment)
-                        .contentShape(Rectangle())
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: activeIndex)
-                        .onTapGesture {
-                            scrollGraceTask?.cancel()
-                            isManualScrolling = false
-                            if let time = line.time {
-                                onSeek(time)
-                            }
+                    VStack(alignment: horizontalAlignment, spacing: 4) {
+                        lyricTextView(for: line, isCurrent: isCurrent)
+                            .font(.system(size: fontSize, weight: isCurrent ? .bold : .medium))
+                        if let translation = line.translation, !translation.isEmpty {
+                            Text(translation)
+                                .font(.system(size: max(13, fontSize * 0.76), weight: isCurrent ? .medium : .regular))
+                                .foregroundStyle(isCurrent ? accentColor.opacity(0.85) : Color.secondary.opacity(0.85))
                         }
-                        .id(line.id)
+                    }
+                    .animation(nil, value: isCurrent)
+                    .opacity(lineOpacity)
+                    .scaleEffect(lineScale, anchor: scaleAnchor)
+                    .multilineTextAlignment(textAlignment)
+                    .frame(maxWidth: .infinity, alignment: frameAlignment)
+                    .contentShape(Rectangle())
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: activeIndex)
+                    .onTapGesture {
+                        scrollGraceTask?.cancel()
+                        isManualScrolling = false
+                        if let time = line.time {
+                            onSeek(time)
+                        }
+                    }
+                    .id(line.id)
                 }
             }
             .padding(.horizontal, 24)
@@ -592,6 +616,22 @@ private struct TimedLyricsScrollView: View {
                     beginManualScrollGrace(proxy: proxy)
                 }
             )
+        }
+    }
+
+    private func lyricTextView(for line: LyricLine, isCurrent: Bool) -> Text {
+        if line.text.isEmpty && line.syllables.isEmpty {
+            return Text("♪").foregroundStyle(isCurrent ? accentColor : Color.secondary)
+        }
+        guard isCurrent, !line.syllables.isEmpty else {
+            return Text(line.text)
+                .foregroundStyle(isCurrent ? accentColor : Color.secondary)
+        }
+        return line.syllables.reduce(Text("")) { partial, syllable in
+            let sung = currentTime >= syllable.start
+            let piece = Text(syllable.text)
+                .foregroundStyle(sung ? accentColor : accentColor.opacity(0.45))
+            return partial + piece
         }
     }
 

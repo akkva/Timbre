@@ -3,12 +3,16 @@ import Foundation
 nonisolated enum CloudLyricsProviderID {
     static let lrclib = "builtin.lrclib"
     static let kugou = "builtin.kugou"
+    static let netease = "builtin.netease"
+    static let qqmusic = "builtin.qqmusic"
 }
 
 enum CloudLyricsSourceSelection: Equatable, Hashable, Sendable {
     case auto
     case lrclib
     case kugou
+    case netease
+    case qqmusic
     case ext(id: String)
 
     var providerID: String? {
@@ -16,6 +20,8 @@ enum CloudLyricsSourceSelection: Equatable, Hashable, Sendable {
         case .auto: nil
         case .lrclib: CloudLyricsProviderID.lrclib
         case .kugou: CloudLyricsProviderID.kugou
+        case .netease: CloudLyricsProviderID.netease
+        case .qqmusic: CloudLyricsProviderID.qqmusic
         case .ext(let id): "ext.\(id)"
         }
     }
@@ -30,6 +36,8 @@ struct CloudLyricsSourceOption: Identifiable, Equatable, Hashable, Sendable {
         case .auto: "auto"
         case .lrclib: "lrclib"
         case .kugou: "kugou"
+        case .netease: "netease"
+        case .qqmusic: "qqmusic"
         case .ext(let id): "ext.\(id)"
         }
     }
@@ -74,11 +82,16 @@ struct CloudLyricsCandidate: Identifiable, Equatable, Sendable {
     var plainLyrics: String?
     var translatedLyrics: String?
 
+    var isSyllableSynced: Bool {
+        guard let synced = syncedLyrics else { return false }
+        return synced.contains("[tt]")
+    }
+
     var isTimed: Bool {
         guard let synced = syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines), !synced.isEmpty else {
             return false
         }
-        return LRCParser.parse(synced).isTimed
+        return LRCParser.parse(synced).isTimed || synced.contains("[tt]")
     }
 
     var hasTranslation: Bool {
@@ -90,7 +103,7 @@ struct CloudLyricsCandidate: Identifiable, Equatable, Sendable {
 
     var hasUsableContent: Bool {
         if isInstrumental { return true }
-        if let s = syncedLyrics, !LRCParser.parse(s).lines.isEmpty { return true }
+        if let s = syncedLyrics, !LRCParser.parse(s).lines.isEmpty || s.contains("[tt]") { return true }
         if let p = plainLyrics, !LRCParser.parse(p).lines.isEmpty { return true }
         return false
     }
@@ -100,6 +113,9 @@ struct CloudLyricsCandidate: Identifiable, Equatable, Sendable {
             if includeTranslation,
                let translation = translatedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines),
                !translation.isEmpty {
+                if synced.contains("[tt]") {
+                    return CloudLyricsFormatter.mergeLRCXWithTranslation(primary: synced, translation: translation)
+                }
                 return CloudLyricsFormatter.mergeSyncedWithTranslation(primary: synced, translation: translation)
             }
             return synced
@@ -225,6 +241,57 @@ enum CloudLyricsFormatter {
         return outputLines.joined(separator: "\n")
     }
 
+    /// Merges LRCX ([tt] syllable lines) with translation LRC by inserting [tr:] lines
+    /// directly under matching text lines while preserving all [tt] lines intact.
+    static func mergeLRCXWithTranslation(primary: String, translation: String) -> String {
+        let transParsed = LRCParser.parse(translation)
+        let transTimed: [(time: TimeInterval, text: String)] = transParsed.lines.compactMap { line in
+            guard let t = line.time else { return nil }
+            let trimmed = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, trimmed != "//" else { return nil }
+            return (t, trimmed)
+        }
+        guard !transTimed.isEmpty else { return primary }
+
+        let tsRegex = try? NSRegularExpression(pattern: #"^\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]"#)
+        var outputLines: [String] = []
+        var lastTextLineTime: TimeInterval?
+
+        for rawLine in primary.components(separatedBy: .newlines) {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            outputLines.append(rawLine)
+
+            if trimmed.contains("[tt]") || trimmed.contains("[tr:") {
+                continue
+            }
+
+            if let tsRegex,
+               let match = tsRegex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)) {
+                func grp(_ i: Int) -> String? {
+                    guard let r = Range(match.range(at: i), in: trimmed) else { return nil }
+                    return String(trimmed[r])
+                }
+                let m = Double(grp(1) ?? "") ?? 0
+                let s = Double(grp(2) ?? "") ?? 0
+                let f = grp(3).flatMap { Double("0." + $0) } ?? 0
+                let t = m * 60 + s + f
+                lastTextLineTime = t
+
+                if let matchTrans = closestTranslation(to: t, in: transTimed, tolerance: 0.35) {
+                    let tag = formatLRCTimestamp(t)
+                    outputLines.append("\(tag)[tr:zh]\(matchTrans.text)")
+                }
+            } else if let t = lastTextLineTime,
+                      let matchTrans = closestTranslation(to: t, in: transTimed, tolerance: 0.35) {
+                let tag = formatLRCTimestamp(t)
+                outputLines.append("\(tag)[tr:zh]\(matchTrans.text)")
+            }
+        }
+
+        return outputLines.isEmpty ? primary : outputLines.joined(separator: "\n")
+    }
+
     private static func closestTranslation(
         to targetTime: TimeInterval,
         in lines: [(time: TimeInterval, text: String)],
@@ -276,7 +343,9 @@ enum CloudLyricsScorer {
             }
         }
 
-        if candidate.isTimed {
+        if candidate.isSyllableSynced {
+            total += 25
+        } else if candidate.isTimed {
             total += 15
         } else if candidate.isInstrumental {
             total -= 6
@@ -296,7 +365,7 @@ enum CloudLyricsScorer {
                 candidate.providerID,
                 LyricsNameMatcher.normalizeKey(candidate.title),
                 LyricsNameMatcher.normalizeKey(candidate.artist),
-                candidate.isTimed ? "1" : "0",
+                candidate.isSyllableSynced ? "2" : (candidate.isTimed ? "1" : "0"),
                 String(candidate.syncedLyrics?.prefix(80) ?? candidate.plainLyrics?.prefix(80) ?? "")
             ].joined(separator: "|")
             return seen.insert(dedupKey).inserted
@@ -309,6 +378,9 @@ enum CloudLyricsScorer {
                 let sr = score(candidate: rhs.element, against: query)
                 if abs(sl - sr) > 0.001 {
                     return sl > sr
+                }
+                if lhs.element.isSyllableSynced != rhs.element.isSyllableSynced {
+                    return lhs.element.isSyllableSynced && !rhs.element.isSyllableSynced
                 }
                 if lhs.element.isTimed != rhs.element.isTimed {
                     return lhs.element.isTimed && !rhs.element.isTimed

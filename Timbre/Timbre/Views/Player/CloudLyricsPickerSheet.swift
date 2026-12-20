@@ -174,7 +174,7 @@ struct CloudLyricsPickerSheet: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 chips
             }
-            Text(L10n.tr("Built-in lyrics search uses LRCLIB and Kugou."))
+            Text(L10n.tr("Built-in lyrics search uses LRCLIB, Kugou, NetEase, and QQMusic."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -278,7 +278,7 @@ struct CloudLyricsPickerSheet: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 6) {
                                     badge(candidate.sourceName, tint: themeManager.accentColor)
-                                    badge(formatBadgeText(for: candidate), tint: candidate.isTimed ? .green : .secondary)
+                                    badge(formatBadgeText(for: candidate), tint: candidate.isSyllableSynced ? .cyan : (candidate.isTimed ? .green : .secondary))
                                     if candidate.hasTranslation {
                                         badge(L10n.tr("Translated"), tint: .purple)
                                     }
@@ -396,7 +396,7 @@ struct CloudLyricsPickerSheet: View {
             Divider()
             HStack(spacing: 12) {
                 if canExportSidecar {
-                    Toggle(L10n.tr("Also save .lrc to song folder"), isOn: $alsoExportSidecar)
+                    Toggle(L10n.tr("Also save lyrics to song folder"), isOn: $alsoExportSidecar)
                         .font(.subheadline)
                 }
                 Spacer()
@@ -424,6 +424,9 @@ struct CloudLyricsPickerSheet: View {
     }
 
     private func formatBadgeText(for candidate: CloudLyricsCandidate) -> String {
+        if candidate.isSyllableSynced {
+            return L10n.tr("Syllable Synced")
+        }
         if candidate.isTimed {
             return L10n.tr("Synced")
         }

@@ -1,9 +1,18 @@
 import Foundation
 
+struct LyricSyllable: Hashable, Sendable {
+    var text: String
+    var start: TimeInterval
+    var end: TimeInterval?
+}
+
 struct LyricLine: Hashable, Identifiable, Sendable {
     var id: Int
     var time: TimeInterval?
     var text: String
+    var endTime: TimeInterval? = nil
+    var translation: String? = nil
+    var syllables: [LyricSyllable] = []
 }
 
 struct Lyrics: Hashable, Sendable {
@@ -19,6 +28,42 @@ struct Lyrics: Hashable, Sendable {
             result = index
         }
         return result
+    }
+}
+
+enum LyricsFormat: String, CaseIterable, Sendable {
+    case ttml
+    case lrcx
+    case lrc
+}
+
+enum LyricsDocumentParser {
+    static func detectFormat(text: String, fileExtension: String? = nil) -> LyricsFormat {
+        if let ext = fileExtension?.lowercased() {
+            if ext == "ttml" || ext == "xml" { return .ttml }
+            if ext == "lrcx" { return .lrcx }
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<?xml") || trimmed.contains("<tt") {
+            return .ttml
+        }
+        if LRCXParser.isLRCX(trimmed, fileExtension: fileExtension) {
+            return .lrcx
+        }
+        return .lrc
+    }
+
+    static func parse(_ text: String, fileExtension: String? = nil) -> Lyrics {
+        switch detectFormat(text: text, fileExtension: fileExtension) {
+        case .ttml:
+            let parsed = TTMLParser.parse(text)
+            return parsed.lines.isEmpty ? LRCParser.parse(text) : parsed
+        case .lrcx:
+            let parsed = LRCXParser.parse(text)
+            return parsed.lines.isEmpty ? LRCParser.parse(text) : parsed
+        case .lrc:
+            return LRCParser.parse(text)
+        }
     }
 }
 
