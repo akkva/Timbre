@@ -113,6 +113,7 @@ final class DesktopLyricsSettings {
     var isLocked: Bool {
         didSet { UserDefaults.standard.set(isLocked, forKey: Keys.locked) }
     }
+    var isHoveringWhenLocked: Bool = false
     var fontSize: CGFloat {
         didSet { UserDefaults.standard.set(Double(fontSize), forKey: Keys.fontSize) }
     }
@@ -209,23 +210,31 @@ private final class DesktopLyricsPanel: NSPanel {
         guard let targetScreen = screen ?? self.screen ?? NSScreen.main else {
             return rect
         }
-        let bounds = targetScreen.frame
-        if !bounds.isInfinite, !bounds.isNull,
-           bounds.minX.isFinite, bounds.maxX.isFinite,
-           bounds.minY.isFinite, bounds.maxY.isFinite,
+        let fullBounds = targetScreen.frame
+        let visibleBounds = targetScreen.visibleFrame
+        if !fullBounds.isInfinite, !fullBounds.isNull,
+           !visibleBounds.isInfinite, !visibleBounds.isNull,
+           fullBounds.minX.isFinite, fullBounds.maxX.isFinite,
+           fullBounds.minY.isFinite, fullBounds.maxY.isFinite,
+           visibleBounds.minY.isFinite, visibleBounds.maxY.isFinite,
            rect.width.isFinite, rect.height.isFinite {
-            let maxX = bounds.maxX - rect.width
-            if maxX >= bounds.minX {
-                rect.origin.x = min(max(rect.origin.x, bounds.minX), maxX)
+            let maxX = fullBounds.maxX - rect.width
+            if maxX >= fullBounds.minX {
+                rect.origin.x = min(max(rect.origin.x, fullBounds.minX), maxX)
             } else {
-                rect.origin.x = bounds.minX
+                rect.origin.x = fullBounds.minX
             }
 
-            let minVisibleHeight = min(rect.height, 40)
-            rect.origin.y = min(
-                max(rect.origin.y, bounds.minY - rect.height + minVisibleHeight),
-                bounds.maxY - minVisibleHeight
-            )
+            let minY = fullBounds.minY
+            let maxY = visibleBounds.maxY - rect.height
+            rect.origin.y = maxY >= minY
+                ? min(max(rect.origin.y, minY), maxY)
+                : minY
+
+            let minTopY = visibleBounds.minY + 24
+            if rect.maxY < minTopY {
+                rect.origin.y = max(minY, minTopY - rect.height)
+            }
         }
         return rect
     }
@@ -248,8 +257,86 @@ final class DesktopLyricsWindowController: NSObject, NSWindowDelegate {
     private weak var boundModel: AppModel?
     private let topAnchorThreshold: CGFloat = 160
     private var isUserDragging = false
+    private var isApplyingFrame = false
+    private var anchorOrigin: NSPoint?
+    private var anchorMaxY: CGFloat?
+    private var lastFrameHeight: CGFloat = DesktopLyricsSettings.defaultHeight
+    private var frameSaveSuppressTask: DispatchWorkItem?
+    private var globalMouseMonitor: Any?
+    private var localMouseMonitor: Any?
+    private var hoverPollTimer: DispatchSourceTimer?
 
     var isShown: Bool { panel?.isVisible == true }
+
+    deinit {
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+        }
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+        }
+        hoverPollTimer?.cancel()
+        frameSaveSuppressTask?.cancel()
+    }
+
+    private func suppressWindowMoveSave(for duration: TimeInterval = 0.6) {
+        frameSaveSuppressTask?.cancel()
+        isApplyingFrame = true
+        let work = DispatchWorkItem { [weak self] in
+            self?.isApplyingFrame = false
+        }
+        frameSaveSuppressTask = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+    }
+
+    private func pinOriginToSavedAnchor(for panel: DesktopLyricsPanel) {
+        guard let targetOrigin = anchorOrigin ?? settings.savedOrigin else { return }
+        let screen = screenContaining(origin: targetOrigin) ?? panel.screen ?? NSScreen.main
+        let visibleMaxY = screen?.visibleFrame.maxY ?? panel.frame.maxY
+
+        var candidate = NSRect(origin: targetOrigin, size: panel.frame.size)
+        if settings.isNearTop, let topEdge = anchorMaxY {
+            candidate.origin.y = min(topEdge, visibleMaxY) - panel.frame.height
+        }
+
+        let clamped = panel.constrainFrameRect(candidate, to: screen)
+        let outOfBoundsX = panel.frame.minX < (screen?.frame.minX ?? panel.frame.minX)
+            || panel.frame.maxX > (screen?.frame.maxX ?? panel.frame.maxX)
+        let outOfBoundsY = panel.frame.maxY > visibleMaxY + 1
+
+        let dx = clamped.origin.x - panel.frame.origin.x
+        let dy = clamped.origin.y - panel.frame.origin.y
+        guard outOfBoundsX || outOfBoundsY || abs(dx) > 1 || abs(dy) > 1 else { return }
+
+        suppressWindowMoveSave(for: 0.25)
+        panel.setFrameOrigin(NSPoint(x: clamped.origin.x, y: clamped.origin.y))
+    }
+
+    func restoreIfNeeded(model: AppModel) {
+        boundModel = model
+        guard settings.isVisible else { return }
+        let panel = ensurePanel(model: model)
+        settings.isHoveringWhenLocked = false
+        restoreOrClampFrame(for: panel)
+        updateEdgeAnchor(for: panel)
+        updateHoverMonitors()
+        applyInteractionState()
+        panel.orderFrontRegardless()
+        if settings.isLocked {
+            refreshLockedHoverState()
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self, weak panel] in
+            guard let self, let panel, self.isShown, !self.isUserDragging else { return }
+            self.pinOriginToSavedAnchor(for: panel)
+            self.updateEdgeAnchor(for: panel)
+        }
+    }
+
+    func refreshHoverStateIfNeeded() {
+        guard isShown, settings.isLocked else { return }
+        updateHoverMonitors()
+        refreshLockedHoverState()
+    }
 
     func toggle(model: AppModel) {
         if isShown {
@@ -263,21 +350,35 @@ final class DesktopLyricsWindowController: NSObject, NSWindowDelegate {
         boundModel = model
         let panel = ensurePanel(model: model)
         settings.isVisible = true
-        applyInteractionState()
+        settings.isHoveringWhenLocked = false
         restoreOrClampFrame(for: panel)
         updateEdgeAnchor(for: panel)
+        updateHoverMonitors()
+        applyInteractionState()
         panel.orderFrontRegardless()
+        if settings.isLocked {
+            refreshLockedHoverState()
+        }
     }
 
     func hide() {
+        frameSaveSuppressTask?.cancel()
+        isApplyingFrame = false
         persistCurrentFrame()
         settings.isVisible = false
+        settings.isHoveringWhenLocked = false
+        removeHoverMonitors()
         panel?.orderOut(nil)
     }
 
     func setLocked(_ locked: Bool) {
         settings.isLocked = locked
+        settings.isHoveringWhenLocked = false
+        updateHoverMonitors()
         applyInteractionState()
+        if locked {
+            refreshLockedHoverState()
+        }
     }
 
     func setWidth(_ width: CGFloat) {
@@ -289,19 +390,24 @@ final class DesktopLyricsWindowController: NSObject, NSWindowDelegate {
         frame.size.width = clamped
         frame.origin.x = centerX - clamped / 2
         let clampedFrame = panel.constrainFrameRect(frame, to: panel.screen)
+        suppressWindowMoveSave()
         panel.setFrame(clampedFrame, display: true, animate: false)
+        anchorOrigin = clampedFrame.origin
+        anchorMaxY = clampedFrame.maxY
         settings.saveOrigin(clampedFrame.origin)
     }
 
     func resetPosition() {
         settings.clearSavedOrigin()
+        anchorOrigin = nil
+        anchorMaxY = nil
         settings.panelWidth = DesktopLyricsSettings.defaultWidth
         settings.alignment = .center
 
         guard let panel else { return }
         let screenFrame = currentScreenFrame(for: panel)
         let width = DesktopLyricsSettings.clampWidth(settings.panelWidth)
-        let height = max(panel.frame.height, DesktopLyricsSettings.defaultHeight)
+        let height = panel.frame.height > 10 ? panel.frame.height : DesktopLyricsSettings.defaultHeight
         let target = NSRect(
             x: screenFrame.midX - width / 2,
             y: screenFrame.minY + 72,
@@ -309,7 +415,10 @@ final class DesktopLyricsWindowController: NSObject, NSWindowDelegate {
             height: height
         )
         let clamped = panel.constrainFrameRect(target, to: panel.screen)
+        suppressWindowMoveSave()
         panel.setFrame(clamped, display: true, animate: false)
+        anchorOrigin = clamped.origin
+        anchorMaxY = clamped.maxY
         settings.saveOrigin(clamped.origin)
         updateEdgeAnchor(for: panel)
     }
@@ -323,7 +432,7 @@ final class DesktopLyricsWindowController: NSObject, NSWindowDelegate {
     private func restoreOrClampFrame(for panel: DesktopLyricsPanel) {
         let screenFrame = currentScreenFrame(for: panel)
         let width = DesktopLyricsSettings.clampWidth(settings.panelWidth)
-        let height = max(panel.frame.height, DesktopLyricsSettings.defaultHeight)
+        let height = panel.frame.height > 10 ? panel.frame.height : DesktopLyricsSettings.defaultHeight
 
         let origin: NSPoint
         if let saved = settings.savedOrigin, isOriginOnAnyScreen(saved, size: NSSize(width: width, height: height)) {
@@ -331,12 +440,16 @@ final class DesktopLyricsWindowController: NSObject, NSWindowDelegate {
         } else {
             origin = NSPoint(x: screenFrame.midX - width / 2, y: screenFrame.minY + 72)
         }
+        anchorOrigin = origin
 
         let target = NSRect(origin: origin, size: NSSize(width: width, height: height))
         let screen = screenContaining(origin: origin) ?? panel.screen ?? NSScreen.main
         let clamped = panel.constrainFrameRect(target, to: screen)
+        anchorMaxY = min(clamped.maxY, screenFrame.maxY)
+        lastFrameHeight = clamped.height
+
+        suppressWindowMoveSave()
         panel.setFrame(clamped, display: true, animate: false)
-        settings.saveOrigin(clamped.origin)
     }
 
     private func screenContaining(origin: NSPoint) -> NSScreen? {
@@ -358,14 +471,88 @@ final class DesktopLyricsWindowController: NSObject, NSWindowDelegate {
 
     private func persistCurrentFrame() {
         guard let panel else { return }
+        anchorOrigin = panel.frame.origin
+        anchorMaxY = min(panel.frame.maxY, currentScreenFrame(for: panel).maxY)
+        lastFrameHeight = panel.frame.height
         settings.saveOrigin(panel.frame.origin)
     }
 
     private func applyInteractionState() {
         guard let panel else { return }
-        panel.ignoresMouseEvents = settings.isLocked
         panel.isMovable = !settings.isLocked
         panel.isMovableByWindowBackground = !settings.isLocked
+        panel.ignoresMouseEvents = settings.isLocked && !settings.isHoveringWhenLocked
+    }
+
+    private func updateHoverMonitors() {
+        let needsMonitor = isShown && settings.isLocked
+        if !needsMonitor {
+            removeHoverMonitors()
+            settings.isHoveringWhenLocked = false
+            return
+        }
+
+        if globalMouseMonitor == nil && localMouseMonitor == nil {
+            let handler: (NSEvent) -> Void = { [weak self] _ in
+                DispatchQueue.main.async {
+                    self?.refreshLockedHoverState()
+                }
+            }
+            globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(
+                matching: [.mouseMoved, .leftMouseDragged, .otherMouseDragged],
+                handler: handler
+            )
+            localMouseMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [.mouseMoved, .leftMouseDragged, .otherMouseDragged]
+            ) { [weak self] event in
+                DispatchQueue.main.async {
+                    self?.refreshLockedHoverState()
+                }
+                return event
+            }
+        }
+
+        if hoverPollTimer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: .main)
+            timer.schedule(deadline: .now() + 0.15, repeating: 0.15, leeway: .milliseconds(50))
+            timer.setEventHandler { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.refreshLockedHoverState()
+                }
+            }
+            timer.resume()
+            hoverPollTimer = timer
+        }
+    }
+
+    private func removeHoverMonitors() {
+        if let globalMouseMonitor {
+            NSEvent.removeMonitor(globalMouseMonitor)
+            self.globalMouseMonitor = nil
+        }
+        if let localMouseMonitor {
+            NSEvent.removeMonitor(localMouseMonitor)
+            self.localMouseMonitor = nil
+        }
+        hoverPollTimer?.cancel()
+        hoverPollTimer = nil
+    }
+
+    private func refreshLockedHoverState() {
+        guard let panel, isShown, settings.isLocked else {
+            if settings.isHoveringWhenLocked {
+                settings.isHoveringWhenLocked = false
+                applyInteractionState()
+            }
+            return
+        }
+        let mouse = NSEvent.mouseLocation
+        let hitRect = panel.frame.insetBy(dx: -8, dy: -8)
+        let hovering = hitRect.contains(mouse)
+        if hovering != settings.isHoveringWhenLocked {
+            settings.isHoveringWhenLocked = hovering
+            applyInteractionState()
+        }
     }
 
     private func ensurePanel(model: AppModel) -> DesktopLyricsPanel {
@@ -426,11 +613,30 @@ final class DesktopLyricsWindowController: NSObject, NSWindowDelegate {
         return panel
     }
 
+    func windowDidResize(_ notification: Notification) {
+        guard let panel else { return }
+        let newHeight = panel.frame.height
+        let heightDelta = newHeight - lastFrameHeight
+        lastFrameHeight = newHeight
+
+        updateEdgeAnchor(for: panel)
+
+        if !isUserDragging && !isApplyingFrame && settings.isNearTop && abs(heightDelta) > 0.5 {
+            let screenFrame = currentScreenFrame(for: panel)
+            let targetMaxY = min(anchorMaxY ?? panel.frame.maxY, screenFrame.maxY)
+            let targetOriginY = max(screenFrame.minY, targetMaxY - newHeight)
+            if abs(panel.frame.origin.y - targetOriginY) > 0.5 {
+                suppressWindowMoveSave(for: 0.2)
+                panel.setFrameOrigin(NSPoint(x: panel.frame.origin.x, y: targetOriginY))
+            }
+        }
+    }
+
     func windowDidMove(_ notification: Notification) {
         guard let panel else { return }
         updateEdgeAnchor(for: panel)
-        if !isUserDragging {
-            settings.saveOrigin(panel.frame.origin)
+        if isUserDragging && !isApplyingFrame {
+            persistCurrentFrame()
         }
     }
 }

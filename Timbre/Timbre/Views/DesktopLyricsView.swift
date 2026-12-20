@@ -15,7 +15,7 @@ struct DesktopLyricsView: View {
     @State private var isHovering = false
 
     private var showControls: Bool {
-        isHovering && !settings.isLocked
+        settings.isLocked ? settings.isHoveringWhenLocked : isHovering
     }
 
     private var activeIndex: Int? {
@@ -60,12 +60,17 @@ struct DesktopLyricsView: View {
     private var controlsBar: some View {
         HStack(spacing: 8) {
             Button(action: onToggleLock) {
-                Label(L10n.tr("Lock"), systemImage: "lock.open")
-                    .labelStyle(.iconOnly)
+                Label(
+                    L10n.tr(settings.isLocked ? "Unlock" : "Lock"),
+                    systemImage: settings.isLocked ? "lock.fill" : "lock.open"
+                )
+                .labelStyle(.iconOnly)
             }
-            Button(action: onClose) {
-                Label(L10n.tr("Hide"), systemImage: "xmark")
-                    .labelStyle(.iconOnly)
+            if !settings.isLocked {
+                Button(action: onClose) {
+                    Label(L10n.tr("Hide"), systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                }
             }
         }
         .buttonStyle(.plain)

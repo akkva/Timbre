@@ -271,7 +271,7 @@ struct TimbreMacApp: App {
                     guard !model.didRunInitialLoad else { return }
                     model.didRunInitialLoad = true
                     if model.desktopLyricsWindow.settings.isVisible {
-                        model.desktopLyricsWindow.show(model: model)
+                        model.desktopLyricsWindow.restoreIfNeeded(model: model)
                     }
                     await model.updateManager.checkForUpdates(manual: false)
                 }
@@ -294,6 +294,7 @@ struct TimbreMacApp: App {
                 model.player.persistPosition()
             } else {
                 model.player.reconcileOnForeground()
+                model.desktopLyricsWindow.refreshHoverStateIfNeeded()
             }
         }
         .commands {
