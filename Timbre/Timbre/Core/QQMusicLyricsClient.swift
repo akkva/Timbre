@@ -1,3 +1,5 @@
+// Reference: ddddxxx/LyricsKit (MPL-2.0) — QQ Music lyrics client & entity decoding concepts.
+// Adapted natively for Timbre (CloudLyricsClient / CloudHTTPTransport).
 import Foundation
 import os
 

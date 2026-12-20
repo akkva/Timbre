@@ -1,3 +1,5 @@
+// Reference: ddddxxx/LyricsKit (MPL-2.0) — NetEase lyrics client & KLyric conversion concepts.
+// Adapted natively for Timbre (CloudLyricsClient / CloudHTTPTransport).
 import Foundation
 import os
 

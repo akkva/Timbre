@@ -1,3 +1,5 @@
+// Reference: MxIris-LyricsX-Project/LyricsKit (MPL-2.0) — Kugou v3 / KRC pipeline & parsing concepts.
+// Adapted natively for Timbre (CloudLyricsClient / CloudHTTPTransport; no v2 fallback).
 import Compression
 import Foundation
 import os
@@ -220,7 +222,7 @@ struct KugouLyricsClient: Sendable {
         }
     }
 
-    // MARK: - KRC Decrypt & Parse (aligned with KugouKrcDecrypter_2 / KugouKrcParser_2)
+    // MARK: - KRC Decrypt & Parse
 
     static func decryptKugouKrc(_ data: Data) -> String? {
         guard data.starts(with: flagKey) else { return nil }

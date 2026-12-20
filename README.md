@@ -40,4 +40,4 @@ cd Timbre
 
 - Based on [Musico](https://github.com/SEANPNEX/Musico), reimagined with a redesigned UI and interactions.
 - [LRCLIB](https://lrclib.net) — open synced-lyrics database.
-- [LyricsKit](https://github.com/ddddxxx/LyricsKit) — referenced for lyrics provider protocols, decryption, and syllable parsing logic.
+- [LyricsKit](https://github.com/ddddxxx/LyricsKit) (and [MxIris-LyricsX-Project/LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)) — referenced for lyrics provider implementations, decryption, and syllable parsing logic (MPL-2.0).
