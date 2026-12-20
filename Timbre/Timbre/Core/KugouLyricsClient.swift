@@ -1,25 +1,29 @@
 import Compression
 import Foundation
 import os
-import zlib
 
 private let kugouLogger = Logger(subsystem: "Timbre", category: "Kugou")
 
-/// Built-in cloud lyrics client for Kugou (no-login, KRC -> LRCX [tt] + LRC fallback).
+/// Kugou lyrics client rewritten strictly following the v3 + KRC pipeline (no v2 fallback).
 struct KugouLyricsClient: Sendable {
     struct KugouDecodedLyrics: Sendable {
         let syncedText: String
+        let plainText: String?
         let translatedText: String?
+        let hasWordTiming: Bool
     }
 
-    private static let searchURL = "https://songsearch.kugou.com/song_search_v2"
-    private static let candidatesURL = "https://lyrics.kugou.com/search"
-    private static let downloadURL = "https://lyrics.kugou.com/download"
+    private static let v3SearchHost = "mobilecdn.kugou.com"
+    private static let v3SearchPath = "/api/v3/search/song"
+    private static let candidatesURL = "http://krcs.kugou.com/search"
+    private static let downloadHost = "lyrics.kugou.com"
+    private static let downloadPath = "/download"
 
-    private static let cipher: [UInt8] = [
-        0x40, 0x47, 0x61, 0x77, 0x5E, 0x32, 0x74, 0x47,
-        0x51, 0x36, 0x31, 0x2D, 0xCE, 0xD2, 0x6E, 0x69
+    private static let decodeKey: [UInt8] = [
+        64, 71, 97, 119, 94, 50, 116, 71,
+        81, 54, 49, 45, 206, 210, 110, 105
     ]
+    private static let flagKey: [UInt8] = [0x6B, 0x72, 0x63, 0x31] // "krc1"
 
     private let transport: any CloudHTTPTransport
     private let userAgent: String
@@ -39,23 +43,20 @@ struct KugouLyricsClient: Sendable {
             throw CloudLyricsError.emptyQuery
         }
 
-        let primaryKeyword = [artist, title]
+        let keyword = [artist, title]
             .filter { !$0.isEmpty }
             .joined(separator: " ")
 
-        var songs = try await searchSongs(keyword: primaryKeyword)
-        if songs.isEmpty && !title.isEmpty && !artist.isEmpty {
-            songs = try await searchSongs(keyword: title)
-        }
+        let songs = try await searchSongsV3(keyword: keyword)
         guard !songs.isEmpty else { return [] }
 
         let shortlisted = shortlist(songs: songs, targetDurationSec: query.durationSec, limit: 4)
-
         var candidates: [CloudLyricsCandidate] = []
+
         await withTaskGroup(of: [CloudLyricsCandidate].self) { group in
             for song in shortlisted {
                 group.addTask {
-                    await fetchCandidates(for: song, fallbackQuery: query)
+                    await self.fetchCandidates(for: song, fallbackQuery: query)
                 }
             }
             for await batch in group {
@@ -66,419 +67,286 @@ struct KugouLyricsClient: Sendable {
         return CloudLyricsScorer.rankAndDeduplicate(candidates, for: query)
     }
 
-    // MARK: - Network Steps
+    // MARK: - v3 Pipeline
 
-    private func searchSongs(keyword: String) async throws -> [KugouSong] {
-        var components = URLComponents(string: Self.searchURL)!
+    private func searchSongsV3(keyword: String) async throws -> [KugouV3SongInfo] {
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = Self.v3SearchHost
+        components.path = Self.v3SearchPath
         components.queryItems = [
+            URLQueryItem(name: "format", value: "json"),
             URLQueryItem(name: "keyword", value: keyword),
             URLQueryItem(name: "page", value: "1"),
-            URLQueryItem(name: "pagesize", value: "20")
+            URLQueryItem(name: "pagesize", value: "20"),
+            URLQueryItem(name: "showtype", value: "1")
         ]
         guard let url = components.url else { return [] }
 
-        let response = try await sendGET(url: url)
-        try checkStatus(response: response, label: "Kugou search")
+        let response = try await sendGET(url: url, label: "Kugou v3 search")
+        try checkStatus(response: response, label: "Kugou v3 search", url: url)
 
-        let decoded = try JSONDecoder().decode(KugouV2SearchResponse.self, from: response.data)
-        return (decoded.data?.lists ?? []).filter { !$0.resolvedHash.isEmpty }
+        let decoded = try JSONDecoder().decode(KugouResponseSearchResult.self, from: response.data)
+        return (decoded.data?.info ?? []).filter { !$0.hash.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
-    private func fetchCandidates(for song: KugouSong, fallbackQuery: CloudLyricsQuery) async -> [CloudLyricsCandidate] {
+    private func fetchCandidates(for song: KugouV3SongInfo, fallbackQuery: CloudLyricsQuery) async -> [CloudLyricsCandidate] {
         do {
-            var lyricCandidates = try await searchLyricCandidatesByHash(for: song)
-            if lyricCandidates.isEmpty {
-                let titleOnly = song.songname?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let kw = (titleOnly?.isEmpty == false ? titleOnly! : fallbackQuery.trimmedTitle)
-                if !kw.isEmpty {
-                    lyricCandidates = try await searchLyricCandidatesByKeyword(keyword: kw)
-                }
+            var components = URLComponents(string: Self.candidatesURL)!
+            var items: [URLQueryItem] = [
+                URLQueryItem(name: "ver", value: "1"),
+                URLQueryItem(name: "man", value: "yes"),
+                URLQueryItem(name: "client", value: "mobi"),
+                URLQueryItem(name: "keyword", value: ""),
+                URLQueryItem(name: "duration", value: ""),
+                URLQueryItem(name: "hash", value: song.hash)
+            ]
+            if let albumAudioID = song.albumAudioID, albumAudioID > 0 {
+                items.append(URLQueryItem(name: "album_audio_id", value: String(albumAudioID)))
             }
+            components.queryItems = items
+            guard let url = components.url else { return [] }
 
-            guard !lyricCandidates.isEmpty else { return [] }
+            let response = try await sendGET(url: url, label: "Kugou candidates")
+            if response.statusCode == 404 { return [] }
+            try checkStatus(response: response, label: "Kugou candidates", url: url)
 
-            let prioritized = lyricCandidates
-                .sorted { ($0.krctype ?? 0) == 2 && ($1.krctype ?? 0) != 2 }
-                .prefix(3)
+            let candidatesResponse = try JSONDecoder().decode(KugouResponseSearchResultCandidates.self, from: response.data)
+            let list = candidatesResponse.candidates ?? []
+            guard !list.isEmpty else { return [] }
+
+            let coverURL = song.transParam?.unionCover?
+                .replacingOccurrences(of: "{size}", with: "480")
 
             var results: [CloudLyricsCandidate] = []
-            for item in prioritized {
-                guard let decodedLyrics = await downloadAndDecodeLyricsPayload(candidate: item) else {
-                    continue
-                }
-                let durSec = song.durationSec
-                let title = (song.songname ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let artist = (song.singername ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            for item in list.prefix(3) {
+                guard let decoded = await downloadAndDecodeKRC(candidate: item) else { continue }
+                let title = item.song.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? fallbackQuery.trimmedTitle
+                    : item.song.trimmingCharacters(in: .whitespacesAndNewlines)
+                let artist = item.singer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? fallbackQuery.trimmedArtist
+                    : item.singer.trimmingCharacters(in: .whitespacesAndNewlines)
+                let durSec = item.duration > 0 ? Double(item.duration) / 1000.0 : fallbackQuery.durationSec
+
                 let candidate = CloudLyricsCandidate(
-                    id: "\(CloudLyricsProviderID.kugou):\(song.resolvedHash):\(item.id)",
+                    id: "\(CloudLyricsProviderID.kugou):\(song.hash):\(item.id)",
                     providerID: CloudLyricsProviderID.kugou,
                     sourceName: "Kugou",
-                    title: title.isEmpty ? fallbackQuery.trimmedTitle : title,
-                    artist: artist.isEmpty ? fallbackQuery.trimmedArtist : artist,
-                    album: song.album_name?.trimmingCharacters(in: .whitespacesAndNewlines),
-                    durationSec: durSec > 0 ? durSec : fallbackQuery.durationSec,
+                    title: title,
+                    artist: artist,
+                    album: song.albumID,
+                    durationSec: durSec,
                     isInstrumental: false,
-                    syncedLyrics: decodedLyrics.syncedText,
-                    plainLyrics: nil,
-                    translatedLyrics: decodedLyrics.translatedText
+                    syncedLyrics: decoded.syncedText,
+                    plainLyrics: decoded.plainText,
+                    translatedLyrics: decoded.translatedText
                 )
                 if candidate.hasUsableContent {
+                    _ = coverURL
                     results.append(candidate)
                 }
             }
             return results
         } catch {
-            kugouLogger.warning("fetchCandidates error hash=\(song.resolvedHash, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            kugouLogger.error("fetchCandidates error: \(error.localizedDescription, privacy: .public)")
             return []
         }
     }
 
-    private func searchLyricCandidatesByHash(for song: KugouSong) async throws -> [KugouLyricCandidate] {
-        var components = URLComponents(string: Self.candidatesURL)!
-        let durationMs = Int((song.durationSec * 1000.0).rounded())
+    private func downloadAndDecodeKRC(candidate: KugouV3CandidateItem) async -> KugouDecodedLyrics? {
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = Self.downloadHost
+        components.path = Self.downloadPath
         components.queryItems = [
-            URLQueryItem(name: "ver", value: "1"),
-            URLQueryItem(name: "man", value: "yes"),
-            URLQueryItem(name: "client", value: "mobi"),
-            URLQueryItem(name: "hash", value: song.resolvedHash),
-            URLQueryItem(name: "duration", value: String(durationMs))
+            URLQueryItem(name: "id", value: candidate.id),
+            URLQueryItem(name: "accesskey", value: candidate.accesskey),
+            URLQueryItem(name: "fmt", value: "krc"),
+            URLQueryItem(name: "charset", value: "utf8"),
+            URLQueryItem(name: "client", value: "pc"),
+            URLQueryItem(name: "ver", value: "1")
         ]
-        guard let url = components.url else { return [] }
+        guard let url = components.url else { return nil }
 
-        let response = try await sendGET(url: url)
-        if response.statusCode == 404 { return [] }
-        try checkStatus(response: response, label: "Kugou lyric index")
+        do {
+            let response = try await sendGET(url: url, label: "Kugou download")
+            if response.statusCode == 404 { return nil }
+            try checkStatus(response: response, label: "Kugou download", url: url)
 
-        let decoded = try JSONDecoder().decode(KugouCandidateResponse.self, from: response.data)
-        return decoded.candidates ?? []
-    }
+            let single = try JSONDecoder().decode(KugouResponseSingleLyrics.self, from: response.data)
+            guard let rawData = Data(base64Encoded: single.content, options: .ignoreUnknownCharacters),
+                  let krcText = Self.decryptKugouKrc(rawData) else {
+                return nil
+            }
 
-    private func searchLyricCandidatesByKeyword(keyword: String) async throws -> [KugouLyricCandidate] {
-        var components = URLComponents(string: Self.candidatesURL)!
-        components.queryItems = [
-            URLQueryItem(name: "ver", value: "1"),
-            URLQueryItem(name: "man", value: "yes"),
-            URLQueryItem(name: "client", value: "mobi"),
-            URLQueryItem(name: "keyword", value: keyword)
-        ]
-        guard let url = components.url else { return [] }
+            let parsed = Self.parseKRC(krcText)
+            guard !parsed.lines.isEmpty else { return nil }
 
-        let response = try await sendGET(url: url)
-        if response.statusCode == 404 { return [] }
-        try checkStatus(response: response, label: "Kugou keyword lyric index")
+            let plainLRC = parsed.lines.map { line in
+                "\(CloudLyricsFormatter.formatLRCTimestamp(max(0, line.startMs / 1000.0)))\(line.plainText)"
+            }.joined(separator: "\n")
 
-        let decoded = try JSONDecoder().decode(KugouCandidateResponse.self, from: response.data)
-        return decoded.candidates ?? []
-    }
-
-    private func downloadAndDecodeLyricsPayload(candidate: KugouLyricCandidate) async -> KugouDecodedLyrics? {
-        let formats: [String] = (candidate.krctype == 2) ? ["krc", "lrc"] : ["lrc", "krc"]
-        var fallback: KugouDecodedLyrics?
-
-        for fmt in formats {
-            var components = URLComponents(string: Self.downloadURL)!
-            components.queryItems = [
-                URLQueryItem(name: "ver", value: "1"),
-                URLQueryItem(name: "client", value: "pc"),
-                URLQueryItem(name: "id", value: candidate.id),
-                URLQueryItem(name: "accesskey", value: candidate.accesskey),
-                URLQueryItem(name: "fmt", value: fmt),
-                URLQueryItem(name: "charset", value: "utf8")
-            ]
-            guard let url = components.url else { continue }
-
-            do {
-                let response = try await sendGET(url: url)
-                if response.statusCode == 404 { continue }
-                try checkStatus(response: response, label: "Kugou lyric download")
-
-                let decoded = try JSONDecoder().decode(KugouDownloadResponse.self, from: response.data)
-                guard let rawContent = decoded.content?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      !rawContent.isEmpty else {
-                    continue
+            let lrcxLines = parsed.lines.compactMap { line -> String? in
+                guard !line.plainText.isEmpty else { return nil }
+                let ts = CloudLyricsFormatter.formatLRCTimestamp(max(0, line.startMs / 1000.0))
+                if line.ttTokens.isEmpty {
+                    return "\(ts)\(line.plainText)"
                 }
+                return "\(ts)\(line.plainText)\n\(ts)[tt]\(line.ttTokens)"
+            }
+            let hasWordTiming = parsed.lines.contains { !$0.ttTokens.isEmpty }
+            let syncedText = hasWordTiming ? lrcxLines.joined(separator: "\n") : plainLRC
 
-                if fmt == "lrc" {
-                    if let decodedLRC = Self.decodeLRCContent(rawContent), !decodedLRC.isEmpty {
-                        fallback = fallback ?? KugouDecodedLyrics(syncedText: decodedLRC, translatedText: nil)
-                        if formats.first == "lrc" {
-                            return fallback
+            var transLines: [String] = []
+            if let transContent = parsed.languageHeader?.content.first(where: { $0.type == 1 })?.lyricContent {
+                for (idx, line) in parsed.lines.enumerated() where idx < transContent.count {
+                    let text = transContent[idx].joined().trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !text.isEmpty else { continue }
+                    let ts = CloudLyricsFormatter.formatLRCTimestamp(max(0, line.startMs / 1000.0))
+                    transLines.append("\(ts)\(text)")
+                }
+            }
+
+            return KugouDecodedLyrics(
+                syncedText: syncedText,
+                plainText: hasWordTiming ? plainLRC : nil,
+                translatedText: transLines.isEmpty ? nil : transLines.joined(separator: "\n"),
+                hasWordTiming: hasWordTiming
+            )
+        } catch {
+            kugouLogger.error("download error id=\(candidate.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    // MARK: - KRC Decrypt & Parse (aligned with KugouKrcDecrypter_2 / KugouKrcParser_2)
+
+    static func decryptKugouKrc(_ data: Data) -> String? {
+        guard data.starts(with: flagKey) else { return nil }
+
+        var decrypted = data.dropFirst(4).enumerated().map { index, byte in
+            byte ^ decodeKey[index & 0b1111]
+        }
+        guard decrypted.count > 2 else { return nil }
+        decrypted.removeFirst(2)
+
+        guard let unarchivedData = try? (Data(decrypted) as NSData).decompressed(using: .zlib) as Data else {
+            return nil
+        }
+        return String(bytes: unarchivedData, encoding: .utf8)
+    }
+
+    private struct ParsedKRC {
+        struct Line {
+            let startMs: Double
+            let plainText: String
+            let ttTokens: String
+        }
+
+        let languageHeader: KugouKrcHeaderFieldLanguage?
+        let lines: [Line]
+    }
+
+    private static func parseKRC(_ content: String) -> ParsedKRC {
+        var languageHeader: KugouKrcHeaderFieldLanguage?
+        let idTagRegex = try? NSRegularExpression(
+            pattern: #"^(?!\[[+-]?\d+:\d+(?:\.\d+)?\])\[(.+?):(.+)\]$"#,
+            options: .anchorsMatchLines
+        )
+        if let idTagRegex {
+            let ns = content as NSString
+            for match in idTagRegex.matches(in: content, range: NSRange(location: 0, length: ns.length)) {
+                let key = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespaces)
+                let value = ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespaces)
+                if key == "language", let data = Data(base64Encoded: value, options: .ignoreUnknownCharacters) {
+                    languageHeader = try? JSONDecoder().decode(KugouKrcHeaderFieldLanguage.self, from: data)
+                }
+            }
+        }
+
+        let lineRegex = try? NSRegularExpression(pattern: #"^\[(\d+),(\d+)\](.*)$"#, options: .anchorsMatchLines)
+        let inlineRegex = try? NSRegularExpression(pattern: #"<(\d+),(\d+),0>([^<]*)"#)
+        var lines: [ParsedKRC.Line] = []
+
+        if let lineRegex {
+            let ns = content as NSString
+            for match in lineRegex.matches(in: content, range: NSRange(location: 0, length: ns.length)) {
+                let startMs = Double(ns.substring(with: match.range(at: 1))) ?? 0
+                let bodyRange = match.range(at: 3)
+
+                var plain = ""
+                var tokens: [String] = ["<0,0>"]
+                var hasTags = false
+                var lastMs = 0
+
+                if let inlineRegex {
+                    let matches = inlineRegex.matches(in: content, range: bodyRange)
+                    for m in matches {
+                        let t1 = Int(ns.substring(with: m.range(at: 1))) ?? 0
+                        let t2 = Int(ns.substring(with: m.range(at: 2))) ?? 0
+                        let piece = ns.substring(with: m.range(at: 3))
+                        let prevCount = plain.utf16.count
+                        plain += piece
+                        if plain.utf16.count > prevCount {
+                            let ms = max(lastMs, t1 + t2)
+                            tokens.append("<\(ms),\(plain.utf16.count)>")
+                            lastMs = ms
+                            hasTags = true
                         }
                     }
-                } else {
-                    guard let krcText = Self.decodeKRC(base64Content: rawContent, id: candidate.id) else {
-                        continue
-                    }
-                    let transLRC = Self.extractKugouTranslationLRC(from: krcText)
-                    if let lrcx = Self.convertKRCToLRCX(krcText) {
-                        return KugouDecodedLyrics(syncedText: lrcx, translatedText: transLRC)
-                    }
-                    if let lrc = Self.convertKRCToLRC(krcText) {
-                        fallback = fallback ?? KugouDecodedLyrics(syncedText: lrc, translatedText: transLRC)
-                    }
                 }
-            } catch {
-                kugouLogger.warning("download error fmt=\(fmt, privacy: .public) id=\(candidate.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+
+                let trimmedPlain = plain.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedPlain.isEmpty else { continue }
+                lines.append(.init(
+                    startMs: startMs,
+                    plainText: trimmedPlain,
+                    ttTokens: hasTags ? tokens.joined() : ""
+                ))
             }
         }
-        return fallback
-    }
 
-    private static func decodeLRCContent(_ raw: String) -> String? {
-        if raw.contains("[0"), raw.contains(":") {
-            return raw
-        }
-        if let data = Data(base64Encoded: raw, options: .ignoreUnknownCharacters) {
-            if let utf8 = String(data: data, encoding: .utf8), utf8.contains("[") {
-                return utf8.hasPrefix("\u{FEFF}") ? String(utf8.dropFirst()) : utf8
-            }
-            if let fallback = LRCParser.decode(data), fallback.contains("[") {
-                return fallback
-            }
-        }
-        return nil
-    }
-
-    // MARK: - KRC Decode & Convert
-
-    static func decodeKRC(base64Content: String, id: String = "") -> String? {
-        guard let packed = Data(base64Encoded: base64Content, options: .ignoreUnknownCharacters),
-              packed.count > 4 else {
-            return nil
-        }
-
-        let body = packed.dropFirst(4)
-        var unmasked = Data(count: body.count)
-        let cipherCount = cipher.count
-        for (idx, byte) in body.enumerated() {
-            unmasked[idx] = byte ^ cipher[idx % cipherCount]
-        }
-
-        guard let inflated = zlibInflateAuto(unmasked) else {
-            kugouLogger.warning("KRC inflate failed id=\(id, privacy: .public) count=\(unmasked.count)")
-            return nil
-        }
-        if let utf8 = String(data: inflated, encoding: .utf8) {
-            return utf8.hasPrefix("\u{FEFF}") ? String(utf8.dropFirst()) : utf8
-        }
-        return LRCParser.decode(inflated)
-    }
-
-    private static func zlibInflateAuto(_ data: Data) -> Data? {
-        guard !data.isEmpty else { return nil }
-        var stream = z_stream()
-        let initStatus = inflateInit2_(&stream, 15 + 32, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
-        guard initStatus == Z_OK else { return nil }
-        defer { inflateEnd(&stream) }
-
-        var output = Data()
-        let chunkSize = 16384
-        var buffer = [UInt8](repeating: 0, count: chunkSize)
-
-        let status: Int32 = data.withUnsafeBytes { rawBuf in
-            guard let basePtr = rawBuf.baseAddress?.assumingMemoryBound(to: Bytef.self) else {
-                return Z_DATA_ERROR
-            }
-            stream.next_in = UnsafeMutablePointer<Bytef>(mutating: basePtr)
-            stream.avail_in = uInt(rawBuf.count)
-
-            var ret: Int32 = Z_OK
-            repeat {
-                let bufPtr = UnsafeMutablePointer<Bytef>(&buffer)
-                stream.next_out = bufPtr
-                stream.avail_out = uInt(chunkSize)
-                ret = zlib.inflate(&stream, Z_NO_FLUSH)
-                let produced = chunkSize - Int(stream.avail_out)
-                if produced > 0 {
-                    output.append(buffer, count: produced)
-                }
-            } while ret == Z_OK
-            return ret
-        }
-
-        return (status == Z_STREAM_END && !output.isEmpty) ? output : nil
-    }
-
-    private struct KugouLanguageHeader: Decodable {
-        struct Item: Decodable {
-            let language: Int?
-            let lyricContent: [[String]]?
-        }
-        let content: [Item]?
-    }
-
-    static func extractKugouTranslationLRC(from krcText: String) -> String? {
-        guard let range = krcText.range(of: #"\[language:([^\]]+)\]"#, options: .regularExpression) else {
-            return nil
-        }
-        let tag = String(krcText[range])
-        guard let colon = tag.firstIndex(of: ":") else { return nil }
-        let rawPayload = String(tag[tag.index(after: colon)...].dropLast())
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !rawPayload.isEmpty,
-              let data = Data(base64Encoded: rawPayload, options: .ignoreUnknownCharacters),
-              let header = try? JSONDecoder().decode(KugouLanguageHeader.self, from: data),
-              let transLines = header.content?.first?.lyricContent else {
-            return nil
-        }
-
-        let lineStartsMs: [Double] = krcText.components(separatedBy: .newlines).compactMap { raw in
-            let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard t.hasPrefix("["), let close = t.firstIndex(of: "]") else { return nil }
-            let headerStr = String(t[t.index(after: t.startIndex)..<close])
-            let parts = headerStr.split(separator: ",", maxSplits: 1)
-            guard parts.count == 2 else { return nil }
-            return Double(parts[0].trimmingCharacters(in: .whitespaces))
-        }
-
-        var out: [String] = []
-        for (idx, ms) in lineStartsMs.enumerated() where idx < transLines.count {
-            let text = transLines[idx].joined().trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty else { continue }
-            out.append("\(CloudLyricsFormatter.formatLRCTimestamp(max(0, ms / 1000.0)))\(text)")
-        }
-        return out.isEmpty ? nil : out.joined(separator: "\n")
-    }
-
-    static func convertKRCToLRCX(_ krcText: String) -> String? {
-        var output: [String] = []
-        for rawLine in krcText.components(separatedBy: .newlines) {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.hasPrefix("["),
-                  let closeBracket = trimmed.firstIndex(of: "]") else {
-                continue
-            }
-            let header = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closeBracket])
-            let parts = header.split(separator: ",", maxSplits: 1)
-            guard parts.count == 2,
-                  let startMs = Double(parts[0].trimmingCharacters(in: .whitespaces)) else {
-                continue
-            }
-
-            let body = String(trimmed[trimmed.index(after: closeBracket)...])
-            let parsed = parseKRCWordBody(body, lineStartMs: startMs)
-            guard !parsed.plainText.isEmpty else { continue }
-
-            let lineTime = CloudLyricsFormatter.formatLRCTimestamp(max(0, startMs / 1000.0))
-            output.append("\(lineTime)\(parsed.plainText)")
-            if !parsed.ttTokens.isEmpty {
-                output.append("\(lineTime)[tt]\(parsed.ttTokens)")
-            }
-        }
-        return output.isEmpty ? nil : output.joined(separator: "\n")
-    }
-
-    private static func parseKRCWordBody(
-        _ body: String,
-        lineStartMs: Double
-    ) -> (plainText: String, ttTokens: String) {
-        var plain = ""
-        var tokens: [String] = ["<0,0>"]
-        var cursor = body.startIndex
-        var utf16Cursor = 0
-
-        while cursor < body.endIndex {
-            guard body[cursor] == "<",
-                  let closeTag = body[body.index(after: cursor)...].firstIndex(of: ">") else {
-                break
-            }
-            let tagParts = body[body.index(after: cursor)..<closeTag].split(separator: ",")
-            let rawStartMs = tagParts.first.flatMap { Double($0.trimmingCharacters(in: .whitespaces)) } ?? 0
-            let relMs = rawStartMs >= lineStartMs
-                ? Int((rawStartMs - lineStartMs).rounded())
-                : Int(rawStartMs.rounded())
-
-            let textStart = body.index(after: closeTag)
-            let nextTag = body[textStart...].firstIndex(of: "<") ?? body.endIndex
-            let piece = String(body[textStart..<nextTag])
-
-            plain += piece
-            utf16Cursor += piece.utf16.count
-            if !piece.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                tokens.append("<\(max(0, relMs)),\(utf16Cursor)>")
-            }
-            cursor = nextTag
-        }
-
-        return (plain.trimmingCharacters(in: .whitespacesAndNewlines), tokens.joined())
-    }
-
-    static func convertKRCToLRC(_ krcText: String) -> String? {
-        var lines: [String] = []
-        for rawLine in krcText.components(separatedBy: .newlines) {
-            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard trimmed.hasPrefix("["),
-                  let closeBracket = trimmed.firstIndex(of: "]") else {
-                continue
-            }
-            let header = String(trimmed[trimmed.index(after: trimmed.startIndex)..<closeBracket])
-            let parts = header.split(separator: ",", maxSplits: 1)
-            guard parts.count == 2,
-                  let startMs = Double(parts[0].trimmingCharacters(in: .whitespaces)) else {
-                continue
-            }
-
-            let body = String(trimmed[trimmed.index(after: closeBracket)...])
-            let plainLine = stripWordTimestamps(from: body).trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !plainLine.isEmpty else { continue }
-
-            let timestamp = CloudLyricsFormatter.formatLRCTimestamp(max(0, startMs / 1000.0))
-            lines.append("\(timestamp)\(plainLine)")
-        }
-        return lines.isEmpty ? nil : lines.joined(separator: "\n")
-    }
-
-    private static func stripWordTimestamps(from text: String) -> String {
-        var result = ""
-        var i = text.startIndex
-        while i < text.endIndex {
-            if text[i] == "<", let close = text[text.index(after: i)...].firstIndex(of: ">") {
-                i = text.index(after: close)
-            } else {
-                result.append(text[i])
-                i = text.index(after: i)
-            }
-        }
-        return result
+        return ParsedKRC(languageHeader: languageHeader, lines: lines)
     }
 
     // MARK: - Helpers
 
-    private func shortlist(songs: [KugouSong], targetDurationSec: Double?, limit: Int) -> [KugouSong] {
+    private func shortlist(songs: [KugouV3SongInfo], targetDurationSec: Double?, limit: Int) -> [KugouV3SongInfo] {
         guard let targetDurationSec, targetDurationSec.isFinite, targetDurationSec > 0 else {
             return Array(songs.prefix(limit))
         }
-        let targetSec = targetDurationSec
         return Array(
-            songs.sorted { (lhs: KugouSong, rhs: KugouSong) -> Bool in
-                Swift.abs(lhs.durationSec - targetSec) < Swift.abs(rhs.durationSec - targetSec)
-            }.prefix(limit)
+            songs.sorted { abs($0.durationSec - targetDurationSec) < abs($1.durationSec - targetDurationSec) }
+                .prefix(limit)
         )
     }
 
-    private func sendGET(url: URL) async throws -> HTTPResponseData {
+    private func sendGET(url: URL, label: String) async throws -> HTTPResponseData {
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
         request.timeoutInterval = 15
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-
         do {
             return try await transport.send(request)
         } catch let err as CloudLyricsError {
+            kugouLogger.error("\(label, privacy: .public) failed url=\(url.absoluteString, privacy: .public): \(err.localizedDescription, privacy: .public)")
             throw err
         } catch {
+            kugouLogger.error("\(label, privacy: .public) transport error url=\(url.absoluteString, privacy: .public): \(error.localizedDescription, privacy: .public)")
             throw CloudLyricsError.network(error.localizedDescription)
         }
     }
 
-    private func checkStatus(response: HTTPResponseData, label: String) throws {
+    private func checkStatus(response: HTTPResponseData, label: String, url: URL) throws {
         if response.statusCode == 429 || response.statusCode == 503 {
             let retryAfter = response.header("Retry-After")
                 .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
             throw CloudLyricsError.rateLimited(retryAfterSeconds: retryAfter)
         }
         guard (200..<300).contains(response.statusCode) else {
+            kugouLogger.error("\(label, privacy: .public) HTTP \(response.statusCode) url=\(url.absoluteString, privacy: .public)")
             throw CloudLyricsError.network("\(label) HTTP \(response.statusCode)")
         }
     }
@@ -486,31 +354,33 @@ struct KugouLyricsClient: Sendable {
 
 // MARK: - DTOs
 
-private struct KugouV2SearchResponse: Decodable {
-    let data: KugouV2SearchData?
+private struct KugouResponseSearchResult: Decodable {
+    struct DataBox: Decodable {
+        let info: [KugouV3SongInfo]?
+    }
+    let data: DataBox?
 }
 
-private struct KugouV2SearchData: Decodable {
-    let lists: [KugouSong]?
-}
-
-private struct KugouSong: Decodable {
-    let hash: String?
-    let FileHash: String?
-    let HQFileHash: String?
-    let SQFileHash: String?
-    let duration: Double?
-    let songname: String?
-    let singername: String?
-    let album_name: String?
-
-    var resolvedHash: String {
-        for candidate in [hash, FileHash, HQFileHash, SQFileHash] {
-            if let value = candidate?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty {
-                return value
-            }
+private struct KugouV3SongInfo: Decodable {
+    struct TransParam: Decodable {
+        let unionCover: String?
+        enum CodingKeys: String, CodingKey {
+            case unionCover = "union_cover"
         }
-        return ""
+    }
+
+    let hash: String
+    let albumID: String?
+    let albumAudioID: Int?
+    let duration: Double?
+    let transParam: TransParam?
+
+    enum CodingKeys: String, CodingKey {
+        case hash
+        case albumID = "album_id"
+        case albumAudioID = "album_audio_id"
+        case duration
+        case transParam = "trans_param"
     }
 
     var durationSec: Double {
@@ -519,16 +389,28 @@ private struct KugouSong: Decodable {
     }
 }
 
-private struct KugouCandidateResponse: Decodable {
-    let candidates: [KugouLyricCandidate]?
+private struct KugouResponseSearchResultCandidates: Decodable {
+    let candidates: [KugouV3CandidateItem]?
 }
 
-private struct KugouLyricCandidate: Decodable {
+private struct KugouV3CandidateItem: Decodable {
     let id: String
     let accesskey: String
-    let krctype: Int?
+    let song: String
+    let singer: String
+    let duration: Int
 }
 
-private struct KugouDownloadResponse: Decodable {
-    let content: String?
+private struct KugouResponseSingleLyrics: Decodable {
+    let content: String
+}
+
+private struct KugouKrcHeaderFieldLanguage: Decodable {
+    struct Content: Decodable {
+        let language: Int?
+        let type: Int
+        let lyricContent: [[String]]
+    }
+    let content: [Content]
+    let version: Int?
 }
