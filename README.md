@@ -38,4 +38,6 @@ cd Timbre
 
 ## Acknowledgments
 
-Based on the [Musico](https://github.com/SEANPNEX/Musico) open-source project, reimagined with a redesigned UI and interactions.
+- Based on [Musico](https://github.com/SEANPNEX/Musico), reimagined with a redesigned UI and interactions.
+- [LRCLIB](https://lrclib.net) — open synced-lyrics database.
+- [LyricsKit](https://github.com/ddddxxx/LyricsKit) — referenced for lyrics provider protocols, decryption, and syllable parsing logic.
