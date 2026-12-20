@@ -11,7 +11,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func attach(to window: NSWindow) {
-        if window.identifier?.rawValue == "mini-player" || window.identifier?.rawValue == "equalizer" { return }
+        if window.identifier?.rawValue == "mini-player"
+            || window.identifier?.rawValue == "equalizer"
+            || window.identifier?.rawValue == "desktop-lyrics" {
+            return
+        }
         mainWindow = window
         if window.delegate !== self {
             window.delegate = self
@@ -178,6 +182,7 @@ final class AppModel {
     let theme = ThemeManager.shared
     let updateManager: UpdateManager
     let equalizerWindow = EqualizerWindowController()
+    let desktopLyricsWindow = DesktopLyricsWindowController()
     var didRunInitialLoad = false
 
     init() {
@@ -216,6 +221,8 @@ final class AppModel {
 
 extension EnvironmentValues {
     @Entry var lyricsStore = LyricsStore(directory: Persistence.supportDirectory.appendingPathComponent("Lyrics"))
+    @Entry var desktopLyricsController: DesktopLyricsWindowController? = nil
+    @Entry var desktopLyricsToggleHandler: ((Bool) -> Void)? = nil
 }
 
 @main
@@ -245,6 +252,14 @@ struct TimbreMacApp: App {
                 .environment(songInfo)
                 .environment(deletePrompt)
                 .environment(\.lyricsStore, model.lyrics)
+                .environment(\.desktopLyricsController, model.desktopLyricsWindow)
+                .environment(\.desktopLyricsToggleHandler, { [model] visible in
+                    if visible {
+                        model.desktopLyricsWindow.show(model: model)
+                    } else {
+                        model.desktopLyricsWindow.hide()
+                    }
+                })
                 .environment(\.appNavigation, model.navigation)
                 .environment(\.languageManager, model.language)
                 .environment(\.locale, model.language.effectiveLocale)
@@ -255,6 +270,9 @@ struct TimbreMacApp: App {
                     installSpacebarMonitorIfNeeded()
                     guard !model.didRunInitialLoad else { return }
                     model.didRunInitialLoad = true
+                    if model.desktopLyricsWindow.settings.isVisible {
+                        model.desktopLyricsWindow.show(model: model)
+                    }
                     await model.updateManager.checkForUpdates(manual: false)
                 }
                 .task {
@@ -333,6 +351,20 @@ struct TimbreMacApp: App {
                     model.equalizerWindow.show(model: model)
                 }
                 .keyboardShortcut("e", modifiers: [.command, .shift])
+
+                Button(L10n.tr("Desktop Lyrics")) {
+                    model.desktopLyricsWindow.toggle(model: model)
+                }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+
+                Button(
+                    model.desktopLyricsWindow.settings.isLocked
+                        ? L10n.tr("Unlock Desktop Lyrics")
+                        : L10n.tr("Lock Desktop Lyrics")
+                ) {
+                    model.desktopLyricsWindow.setLocked(!model.desktopLyricsWindow.settings.isLocked)
+                }
+                .keyboardShortcut("l", modifiers: [.command, .option, .shift])
             }
 
             CommandMenu(L10n.tr("Playback")) {
@@ -437,6 +469,14 @@ struct TimbreMacApp: App {
                 .environment(songInfo)
                 .environment(deletePrompt)
                 .environment(\.lyricsStore, model.lyrics)
+                .environment(\.desktopLyricsController, model.desktopLyricsWindow)
+                .environment(\.desktopLyricsToggleHandler, { [model] visible in
+                    if visible {
+                        model.desktopLyricsWindow.show(model: model)
+                    } else {
+                        model.desktopLyricsWindow.hide()
+                    }
+                })
                 .environment(\.appNavigation, model.navigation)
                 .environment(\.languageManager, model.language)
                 .environment(\.locale, model.language.effectiveLocale)

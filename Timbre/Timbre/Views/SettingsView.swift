@@ -18,6 +18,8 @@ struct SettingsView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(PlayerController.self) private var player
     @Environment(\.lyricsStore) private var lyricsStore
+    @Environment(\.desktopLyricsController) private var desktopLyricsController
+    @Environment(\.desktopLyricsToggleHandler) private var desktopLyricsToggleHandler
     @Environment(DeleteItemPrompt.self) private var deletePrompt
     @Environment(\.updateManager) private var updateManager
     @Environment(\.dismiss) private var dismiss
@@ -47,8 +49,11 @@ struct SettingsView: View {
     private var formBody: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                appearanceSectionCard
                 librarySectionCard
+                appearanceSectionCard
+                if let controller = desktopLyricsController {
+                    desktopLyricsSectionCard(controller: controller)
+                }
                 artistSplittingSectionCard
                 aboutSectionCard
                 Spacer(minLength: 0)
@@ -113,6 +118,105 @@ struct SettingsView: View {
                     title: L10n.tr("Custom Accent Color"),
                     hex: customAccentHexBinding
                 )
+            }
+        }
+    }
+
+    private func desktopLyricsSectionCard(controller: DesktopLyricsWindowController) -> some View {
+        @Bindable var settings = controller.settings
+        let maxWidth = max(
+            DesktopLyricsSettings.minWidth + 100,
+            min(DesktopLyricsSettings.maxWidth, NSScreen.main?.visibleFrame.width ?? DesktopLyricsSettings.maxWidth)
+        )
+
+        return settingsCard(title: L10n.tr("Desktop Lyrics")) {
+            Toggle(
+                L10n.tr("Show Desktop Lyrics"),
+                isOn: Binding(
+                    get: { settings.isVisible },
+                    set: { visible in
+                        desktopLyricsToggleHandler?(visible)
+                    }
+                )
+            )
+
+            Toggle(
+                L10n.tr("Lock Mouse Click-Through"),
+                isOn: Binding(
+                    get: { settings.isLocked },
+                    set: { locked in
+                        controller.setLocked(locked)
+                    }
+                )
+            )
+
+            Toggle(
+                L10n.tr("Show Next Line / Translation"),
+                isOn: $settings.showTranslation
+            )
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.tr("Alignment"))
+                    .font(.subheadline.weight(.medium))
+                Picker(L10n.tr("Alignment"), selection: $settings.alignment) {
+                    ForEach(DesktopLyricsAlignment.allCases) { align in
+                        Text(align.title).tag(align)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L10n.tr("Animation"))
+                    .font(.subheadline.weight(.medium))
+                Picker(L10n.tr("Animation"), selection: $settings.animation) {
+                    ForEach(DesktopLyricsAnimation.allCases) { anim in
+                        Text(anim.title).tag(anim)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(L10n.tr("Font Size"))
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text("\(Int(settings.fontSize.rounded())) pt")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Slider(value: $settings.fontSize, in: 16...54, step: 1)
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(L10n.tr("Width"))
+                        .font(.subheadline.weight(.medium))
+                    Spacer()
+                    Text("\(Int(settings.panelWidth.rounded())) pt")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Slider(
+                    value: Binding(
+                        get: { settings.panelWidth },
+                        set: { controller.setWidth($0) }
+                    ),
+                    in: DesktopLyricsSettings.minWidth...maxWidth,
+                    step: 20
+                )
+            }
+
+            HStack {
+                Spacer()
+                Button(L10n.tr("Reset Position")) {
+                    controller.resetPosition()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
             }
         }
     }
