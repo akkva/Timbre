@@ -38,6 +38,10 @@ cd Timbre
 
 ## Acknowledgments
 
-- Based on [Musico](https://github.com/SEANPNEX/Musico), reimagined with a redesigned UI and interactions.
+- Based on [Musico](https://github.com/SEANPNEX/Musico) (originally MIT-licensed), reimagined with a redesigned UI and interactions.
 - [LRCLIB](https://lrclib.net) — open synced-lyrics database.
 - [LyricsKit](https://github.com/ddddxxx/LyricsKit) (and [MxIris-LyricsX-Project/LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)) — referenced for lyrics provider implementations, decryption, and syllable parsing logic (MPL-2.0).
+
+## License
+
+Timbre is licensed under the GNU General Public License v3.0 (see `LICENSE`). Prior releases distributed under the MIT License remain governed by that license; see `THIRD_PARTY_NOTICES.md` for upstream and third-party notices.
