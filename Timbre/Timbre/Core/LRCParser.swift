@@ -1,119 +1,130 @@
 import Foundation
 
 struct LyricSyllable: Hashable, Sendable {
-    var text: String
-    var start: TimeInterval
-    var end: TimeInterval?
+  var text: String
+  var start: TimeInterval
+  var end: TimeInterval?
 }
 
 struct LyricLine: Hashable, Identifiable, Sendable {
-    var id: Int
-    var time: TimeInterval?
-    var text: String
-    var endTime: TimeInterval? = nil
-    var translation: String? = nil
-    var syllables: [LyricSyllable] = []
+  var id: Int
+  var time: TimeInterval?
+  var text: String
+  var endTime: TimeInterval? = nil
+  var translation: String? = nil
+  var syllables: [LyricSyllable] = []
 }
 
 struct Lyrics: Hashable, Sendable {
-    var lines: [LyricLine]
-    var isTimed: Bool
+  var lines: [LyricLine]
+  var isTimed: Bool
 
-    /// Index of the line being sung at `time`, or nil before the first line / for untimed lyrics.
-    func lineIndex(at time: TimeInterval) -> Int? {
-        guard isTimed else { return nil }
-        var result: Int?
-        for (index, line) in lines.enumerated() {
-            guard let start = line.time, start <= time else { break }
-            result = index
-        }
-        return result
+  func lineIndex(at time: TimeInterval) -> Int? {
+    guard isTimed else { return nil }
+    var result: Int?
+    for (index, line) in lines.enumerated() {
+      guard let start = line.time, start <= time else { break }
+      result = index
     }
+    return result
+  }
 }
 
 enum LyricsFormat: String, CaseIterable, Sendable {
-    case ttml
-    case lrcx
-    case lrc
+  case ttml
+  case lrcx
+  case lrc
 }
 
 enum LyricsDocumentParser {
-    static func detectFormat(text: String, fileExtension: String? = nil) -> LyricsFormat {
-        if let ext = fileExtension?.lowercased() {
-            if ext == "ttml" || ext == "xml" { return .ttml }
-            if ext == "lrcx" { return .lrcx }
-        }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("<?xml") || trimmed.contains("<tt") {
-            return .ttml
-        }
-        if LRCXParser.isLRCX(trimmed, fileExtension: fileExtension) {
-            return .lrcx
-        }
-        return .lrc
+  static func detectFormat(text: String, fileExtension: String? = nil) -> LyricsFormat {
+    if let ext = fileExtension?.lowercased() {
+      if ext == "ttml" || ext == "xml" { return .ttml }
+      if ext == "lrcx" { return .lrcx }
     }
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.hasPrefix("<?xml") || trimmed.contains("<tt") {
+      return .ttml
+    }
+    if LRCXParser.isLRCX(trimmed, fileExtension: fileExtension) {
+      return .lrcx
+    }
+    return .lrc
+  }
 
-    static func parse(_ text: String, fileExtension: String? = nil) -> Lyrics {
-        switch detectFormat(text: text, fileExtension: fileExtension) {
-        case .ttml:
-            let parsed = TTMLParser.parse(text)
-            return parsed.lines.isEmpty ? LRCParser.parse(text) : parsed
-        case .lrcx:
-            let parsed = LRCXParser.parse(text)
-            return parsed.lines.isEmpty ? LRCParser.parse(text) : parsed
-        case .lrc:
-            return LRCParser.parse(text)
-        }
+  static func parse(_ text: String, fileExtension: String? = nil) -> Lyrics {
+    switch detectFormat(text: text, fileExtension: fileExtension) {
+    case .ttml:
+      let parsed = TTMLParser.parse(text)
+      return parsed.lines.isEmpty ? LRCParser.parse(text) : parsed
+    case .lrcx:
+      let parsed = LRCXParser.parse(text)
+      return parsed.lines.isEmpty ? LRCParser.parse(text) : parsed
+    case .lrc:
+      return LRCParser.parse(text)
     }
+  }
 }
 
 enum LRCParser {
-    private static let timestamp = try! NSRegularExpression(pattern: #"^\s*\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]"#)
-    private static let metadataTag = try! NSRegularExpression(pattern: #"^\s*\[[A-Za-z#][^\]]*\]\s*$"#)
+  private static let timestamp = try! NSRegularExpression(
+    pattern: #"^\s*\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]"#)
+  private static let metadataTag = try! NSRegularExpression(
+    pattern: #"^\s*\[[A-Za-z#][^\]]*\]\s*$"#)
 
-    static func parse(_ text: String) -> Lyrics {
-        var timed: [(TimeInterval, String)] = []
-        var plain: [String] = []
-        for rawLine in text.components(separatedBy: .newlines) {
-            var rest = rawLine
-            var times: [TimeInterval] = []
-            while let match = timestamp.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)) {
-                func group(_ i: Int) -> String? { Range(match.range(at: i), in: rest).map { String(rest[$0]) } }
-                let minutes = Double(group(1) ?? "") ?? 0
-                let seconds = Double(group(2) ?? "") ?? 0
-                let fraction = group(3).flatMap { Double("0." + $0) } ?? 0
-                times.append(minutes * 60 + seconds + fraction)
-                rest = String(rest[Range(match.range, in: rest)!.upperBound...])
-            }
-            let content = rest.trimmingCharacters(in: .whitespaces)
-            if !times.isEmpty {
-                timed.append(contentsOf: times.map { ($0, content) })
-            } else if metadataTag.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest)) == nil, !content.isEmpty {
-                plain.append(content)
-            }
+  static func parse(_ text: String) -> Lyrics {
+    var timed: [(TimeInterval, String)] = []
+    var plain: [String] = []
+    for rawLine in text.components(separatedBy: .newlines) {
+      var rest = rawLine
+      var times: [TimeInterval] = []
+      while let match = timestamp.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest))
+      {
+        func group(_ i: Int) -> String? {
+          Range(match.range(at: i), in: rest).map { String(rest[$0]) }
         }
-        if timed.isEmpty {
-            return Lyrics(lines: plain.enumerated().map { LyricLine(id: $0.offset, time: nil, text: $0.element) }, isTimed: false)
-        }
-        let sorted = timed.enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }
-        return Lyrics(lines: sorted.enumerated().map { LyricLine(id: $0.offset, time: $0.element.element.0, text: $0.element.element.1) },
-                      isTimed: true)
+        let minutes = Double(group(1) ?? "") ?? 0
+        let seconds = Double(group(2) ?? "") ?? 0
+        let fraction = group(3).flatMap { Double("0." + $0) } ?? 0
+        times.append(minutes * 60 + seconds + fraction)
+        rest = String(rest[Range(match.range, in: rest)!.upperBound...])
+      }
+      let content = rest.trimmingCharacters(in: .whitespaces)
+      if !times.isEmpty {
+        timed.append(contentsOf: times.map { ($0, content) })
+      } else if metadataTag.firstMatch(in: rest, range: NSRange(rest.startIndex..., in: rest))
+        == nil, !content.isEmpty
+      {
+        plain.append(content)
+      }
     }
+    if timed.isEmpty {
+      return Lyrics(
+        lines: plain.enumerated().map { LyricLine(id: $0.offset, time: nil, text: $0.element) },
+        isTimed: false)
+    }
+    let sorted = timed.enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }
+    return Lyrics(
+      lines: sorted.enumerated().map {
+        LyricLine(id: $0.offset, time: $0.element.element.0, text: $0.element.element.1)
+      },
+      isTimed: true)
+  }
 
-    /// Decodes lyric file bytes: UTF-8, then UTF-16 (with BOM), then GB18030.
-    static func decode(_ data: Data) -> String? {
-        let gb18030 = String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(
-            CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
-        let hasUTF16BOM = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
-        let decoded: String?
-        if let utf8 = String(data: data, encoding: .utf8) {
-            decoded = utf8
-        } else if hasUTF16BOM {
-            decoded = data.count % 2 == 0 ? String(data: data, encoding: .utf16) : nil
-        } else {
-            decoded = String(data: data, encoding: gb18030)
-        }
-        guard let decoded else { return nil }
-        return decoded.hasPrefix("\u{FEFF}") ? String(decoded.dropFirst()) : decoded
+  static func decode(_ data: Data) -> String? {
+    let gb18030 = String.Encoding(
+      rawValue: CFStringConvertEncodingToNSStringEncoding(
+        CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)))
+    let hasUTF16BOM = data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF])
+    let decoded: String?
+    if let utf8 = String(data: data, encoding: .utf8) {
+      decoded = utf8
+    } else if hasUTF16BOM {
+      decoded = data.count % 2 == 0 ? String(data: data, encoding: .utf16) : nil
+    } else {
+      decoded = String(data: data, encoding: gb18030)
     }
+    guard let decoded else { return nil }
+    return decoded.hasPrefix("\u{FEFF}") ? String(decoded.dropFirst()) : decoded
+  }
 }

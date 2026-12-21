@@ -1,45 +1,49 @@
 import Foundation
 
 struct ScannedFile: Hashable, Sendable {
-    var relativePath: String
-    var fileSize: Int64
-    var modified: Date
+  var relativePath: String
+  var fileSize: Int64
+  var modified: Date
 }
 
 enum FolderScanner {
-    static let audioExtensions: Set<String> = ["mp3", "m4a", "mp4", "aac", "flac", "wav", "aif", "aiff", "caf", "alac"]
+  static let audioExtensions: Set<String> = [
+    "mp3", "m4a", "mp4", "aac", "flac", "wav", "aif", "aiff", "caf", "alac",
+  ]
 
-    private static func isAudio(_ name: String) -> Bool {
-        audioExtensions.contains((name as NSString).pathExtension.lowercased())
-    }
+  private static func isAudio(_ name: String) -> Bool {
+    audioExtensions.contains((name as NSString).pathExtension.lowercased())
+  }
 
-    /// Recursively lists audio files under `root`, as NFC-normalised paths relative to it.
-    /// Returns nil when the folder cannot be listed at all (offline, unmounted), which is
-    /// different from a folder that is readable and empty.
-    static func scan(root: URL) -> [ScannedFile]? {
-        guard (try? FileManager.default.contentsOfDirectory(atPath: root.path)) != nil,
-              let enumerator = FileManager.default.enumerator(atPath: root.path) else { return nil }
-        var result: [ScannedFile] = []
-        while let path = enumerator.nextObject() as? String {
-            let name = (path as NSString).lastPathComponent
-            let attributes = enumerator.fileAttributes
-            let isDirectory = attributes?[.type] as? FileAttributeType == .typeDirectory
-            let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
-            let modified = attributes?[.modificationDate] as? Date ?? .distantPast
-            if name.hasPrefix(".") {
-                if isDirectory {
-                    enumerator.skipDescendants()
-                }
-                continue
-            }
-            guard !isDirectory, isAudio(name) else { continue }
-            result.append(ScannedFile(relativePath: path.precomposedStringWithCanonicalMapping,
-                                      fileSize: size, modified: modified))
+  static func scan(root: URL) -> [ScannedFile]? {
+    guard (try? FileManager.default.contentsOfDirectory(atPath: root.path)) != nil,
+      let enumerator = FileManager.default.enumerator(atPath: root.path)
+    else { return nil }
+    var result: [ScannedFile] = []
+    while let path = enumerator.nextObject() as? String {
+      let name = (path as NSString).lastPathComponent
+      let attributes = enumerator.fileAttributes
+      let isDirectory = attributes?[.type] as? FileAttributeType == .typeDirectory
+      let size = (attributes?[.size] as? NSNumber)?.int64Value ?? 0
+      let modified = attributes?[.modificationDate] as? Date ?? .distantPast
+      if name.hasPrefix(".") {
+        if isDirectory {
+          enumerator.skipDescendants()
         }
-        return result.sorted { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+        continue
+      }
+      guard !isDirectory, isAudio(name) else { continue }
+      result.append(
+        ScannedFile(
+          relativePath: path.precomposedStringWithCanonicalMapping,
+          fileSize: size, modified: modified))
     }
+    return result.sorted {
+      $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending
+    }
+  }
 
-    static func url(root: URL, relativePath: String) -> URL {
-        root.appendingPathComponent(relativePath, isDirectory: false)
-    }
+  static func url(root: URL, relativePath: String) -> URL {
+    root.appendingPathComponent(relativePath, isDirectory: false)
+  }
 }

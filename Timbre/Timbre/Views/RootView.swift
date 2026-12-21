@@ -2,753 +2,773 @@ import AppKit
 import SwiftUI
 
 func formatTime(_ time: TimeInterval) -> String {
-    guard time.isFinite, time > 0 else { return "0:00" }
-    let total = Int(time.rounded(.down))
-    let (hours, minutes, seconds) = (total / 3600, (total % 3600) / 60, total % 60)
-    return hours > 0 ? String(format: "%d:%02d:%02d", hours, minutes, seconds) : String(format: "%d:%02d", minutes, seconds)
+  guard time.isFinite, time > 0 else { return "0:00" }
+  let total = Int(time.rounded(.down))
+  let (hours, minutes, seconds) = (total / 3600, (total % 3600) / 60, total % 60)
+  return hours > 0
+    ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+    : String(format: "%d:%02d", minutes, seconds)
 }
 
 private enum RootPlatformColors {
-    static var defaultWindowBackground: Color {
-        Color(nsColor: .windowBackgroundColor)
-    }
+  static var defaultWindowBackground: Color {
+    Color(nsColor: .windowBackgroundColor)
+  }
 }
 
 private struct RootPlayerSheetPresentationModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-    }
+  func body(content: Content) -> some View {
+    content
+  }
 }
 
 private struct WithoutAnimationModifier: ViewModifier {
-    let disabled: Bool
+  let disabled: Bool
 
-    func body(content: Content) -> some View {
-        content.transaction { transaction in
-            if disabled {
-                transaction.animation = nil
-                transaction.disablesAnimations = true
-            }
-        }
+  func body(content: Content) -> some View {
+    content.transaction { transaction in
+      if disabled {
+        transaction.animation = nil
+        transaction.disablesAnimations = true
+      }
     }
+  }
 }
 
 private struct SuppressPlayerTransitionOnPeerModifier: ViewModifier {
-    let isPlayerTransitionActive: Bool
+  let isPlayerTransitionActive: Bool
 
-    func body(content: Content) -> some View {
-        content.transaction { transaction in
-            if isPlayerTransitionActive {
-                transaction.animation = nil
-                transaction.disablesAnimations = true
-            }
-        }
+  func body(content: Content) -> some View {
+    content.transaction { transaction in
+      if isPlayerTransitionActive {
+        transaction.animation = nil
+        transaction.disablesAnimations = true
+      }
     }
+  }
 }
 
 private struct WindowAccessor: NSViewRepresentable {
-    let onWindow: (NSWindow?) -> Void
+  let onWindow: (NSWindow?) -> Void
 
-    func makeNSView(context: Context) -> NSView {
-        let view = NSView()
-        DispatchQueue.main.async {
-            onWindow(view.window)
-        }
-        return view
+  func makeNSView(context: Context) -> NSView {
+    let view = NSView()
+    DispatchQueue.main.async {
+      onWindow(view.window)
     }
+    return view
+  }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
-        DispatchQueue.main.async {
-            onWindow(nsView.window)
-        }
+  func updateNSView(_ nsView: NSView, context: Context) {
+    DispatchQueue.main.async {
+      onWindow(nsView.window)
     }
+  }
 }
 
 private enum TitlebarSeparatorHider {
-    static func hideSeparators(in window: NSWindow?) {
-        guard let window else { return }
-        window.titlebarSeparatorStyle = .none
+  static func hideSeparators(in window: NSWindow?) {
+    guard let window else { return }
+    window.titlebarSeparatorStyle = .none
 
-        var roots: [NSView] = []
-        if let contentSuperview = window.contentView?.superview {
-            roots.append(contentSuperview)
-        } else if let contentView = window.contentView {
-            roots.append(contentView)
-        }
-
-        for root in roots {
-            walkSubviews(of: root)
-        }
+    var roots: [NSView] = []
+    if let contentSuperview = window.contentView?.superview {
+      roots.append(contentSuperview)
+    } else if let contentView = window.contentView {
+      roots.append(contentView)
     }
 
-    private static func walkSubviews(of view: NSView) {
-        for subview in view.subviews {
-            let className = NSStringFromClass(type(of: subview))
-            let isSeparatorClass = className.contains("Separator")
-            let isThinHorizontalLine = subview.bounds.height > 0
-                && subview.bounds.height <= 1.5
-                && subview.bounds.width > 40
-                && subview.frame.minY < 140
-
-            if isSeparatorClass || isThinHorizontalLine {
-                subview.isHidden = true
-                subview.alphaValue = 0
-            }
-            walkSubviews(of: subview)
-        }
+    for root in roots {
+      walkSubviews(of: root)
     }
+  }
+
+  private static func walkSubviews(of view: NSView) {
+    for subview in view.subviews {
+      let className = NSStringFromClass(type(of: subview))
+      let isSeparatorClass = className.contains("Separator")
+      let isThinHorizontalLine =
+        subview.bounds.height > 0
+        && subview.bounds.height <= 1.5
+        && subview.bounds.width > 40
+        && subview.frame.minY < 140
+
+      if isSeparatorClass || isThinHorizontalLine {
+        subview.isHidden = true
+        subview.alphaValue = 0
+      }
+      walkSubviews(of: subview)
+    }
+  }
 }
 
 private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
-    let overlayVisible: Bool
-    let transitionActive: Bool
+  let overlayVisible: Bool
+  let transitionActive: Bool
 
-    @State private var hostWindow: NSWindow?
+  @State private var hostWindow: NSWindow?
 
-    func body(content: Content) -> some View {
-        content
-            .background {
-                WindowAccessor { window in
-                    if let window, window !== hostWindow {
-                        hostWindow = window
-                    }
-                    scheduleHide()
-                }
-            }
-            .onAppear {
-                scheduleHide()
-            }
-            .onChange(of: overlayVisible) { _, _ in
-                scheduleHide()
-            }
-            .onChange(of: transitionActive) { _, _ in
-                scheduleHide()
-            }
-    }
+  func body(content: Content) -> some View {
+    content
+      .background {
+        WindowAccessor { window in
+          if let window, window !== hostWindow {
+            hostWindow = window
+          }
+          scheduleHide()
+        }
+      }
+      .onAppear {
+        scheduleHide()
+      }
+      .onChange(of: overlayVisible) { _, _ in
+        scheduleHide()
+      }
+      .onChange(of: transitionActive) { _, _ in
+        scheduleHide()
+      }
+  }
 
-    private func scheduleHide() {
-        guard !transitionActive else { return }
-        let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
-        TitlebarSeparatorHider.hideSeparators(in: target)
-    }
+  private func scheduleHide() {
+    guard !transitionActive else { return }
+    let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+    TitlebarSeparatorHider.hideSeparators(in: target)
+  }
 }
 
 struct RootView: View {
-    @Environment(PlayerController.self) private var player
-    @Environment(LibraryStore.self) private var library
-    @Environment(QueueStore.self) private var queues
-    @Environment(PlayHistoryStore.self) private var history
-    @Environment(\.appNavigation) private var navigation
-    @Environment(\.lyricsStore) private var lyricsStore
-    @Environment(\.languageManager) private var languageManager
-    @Environment(\.themeManager) private var themeManager
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var localShowPlayer: Bool
-    @State private var isPlayerOverlayVisible: Bool
-    @State private var isFullPlayerAnimatingIn: Bool
-    @State private var isPlayerDismissing: Bool = false
-    @State private var didApplyInitialPlayerState = false
-    @State private var showCompactLyrics = false
-    @State private var previousNonQueueTab: AppTab? = nil
-    @State private var isPlayerTransitionActive = false
-    @State private var transitionGeneration: UInt64 = 0
-    @State private var transitionResetTask: Task<Void, Never>?
-    @State private var presentAnimationTask: Task<Void, Never>?
-    @State private var activeLayout: AppLayout
-    @State private var lastTrackedWidth: CGFloat = 0
-    @State private var overlayHeight: CGFloat = 0
-    @State private var transitionTravelHeight: CGFloat = 600
-    private let fixedLayout: AppLayout?
-    private let initialShowPlayer: Bool
+  @Environment(PlayerController.self) private var player
+  @Environment(LibraryStore.self) private var library
+  @Environment(QueueStore.self) private var queues
+  @Environment(PlayHistoryStore.self) private var history
+  @Environment(\.appNavigation) private var navigation
+  @Environment(\.lyricsStore) private var lyricsStore
+  @Environment(\.languageManager) private var languageManager
+  @Environment(\.themeManager) private var themeManager
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var localShowPlayer: Bool
+  @State private var isPlayerOverlayVisible: Bool
+  @State private var isFullPlayerAnimatingIn: Bool
+  @State private var isPlayerDismissing: Bool = false
+  @State private var didApplyInitialPlayerState = false
+  @State private var showCompactLyrics = false
+  @State private var previousNonQueueTab: AppTab? = nil
+  @State private var isPlayerTransitionActive = false
+  @State private var transitionGeneration: UInt64 = 0
+  @State private var transitionResetTask: Task<Void, Never>?
+  @State private var presentAnimationTask: Task<Void, Never>?
+  @State private var activeLayout: AppLayout
+  @State private var lastTrackedWidth: CGFloat = 0
+  @State private var overlayHeight: CGFloat = 0
+  @State private var transitionTravelHeight: CGFloat = 600
+  private let fixedLayout: AppLayout?
+  private let initialShowPlayer: Bool
 
-    /// - Parameters:
-    ///   - showPlayer: open with the full player already showing (used by tests).
-    ///   - layout: use this layout whatever the window size (used by tests).
-    init(showPlayer: Bool = false, layout: AppLayout? = nil) {
-        _localShowPlayer = State(initialValue: showPlayer)
-        _isPlayerOverlayVisible = State(initialValue: showPlayer)
-        _isFullPlayerAnimatingIn = State(initialValue: showPlayer)
-        _isPlayerDismissing = State(initialValue: false)
-        initialShowPlayer = showPlayer
-        fixedLayout = layout
-        _activeLayout = State(initialValue: layout ?? .sidebar)
+  init(showPlayer: Bool = false, layout: AppLayout? = nil) {
+    _localShowPlayer = State(initialValue: showPlayer)
+    _isPlayerOverlayVisible = State(initialValue: showPlayer)
+    _isFullPlayerAnimatingIn = State(initialValue: showPlayer)
+    _isPlayerDismissing = State(initialValue: false)
+    initialShowPlayer = showPlayer
+    fixedLayout = layout
+    _activeLayout = State(initialValue: layout ?? .sidebar)
+  }
+
+  private func setPlayerPresented(_ presented: Bool) {
+    transitionGeneration &+= 1
+    let generation = transitionGeneration
+
+    transitionResetTask?.cancel()
+    presentAnimationTask?.cancel()
+
+    let currentTravel = max(overlayHeight, transitionTravelHeight, 600)
+    transitionTravelHeight = currentTravel
+
+    var peerTx = Transaction()
+    peerTx.animation = nil
+    peerTx.disablesAnimations = true
+    withTransaction(peerTx) {
+      isPlayerTransitionActive = true
+      if presented {
+        showCompactLyrics = false
+      }
+      localShowPlayer = presented
+      navigation.showPlayer = presented
     }
 
-    private func setPlayerPresented(_ presented: Bool) {
-        transitionGeneration &+= 1
-        let generation = transitionGeneration
+    if presented {
+      var mountTx = Transaction()
+      mountTx.animation = nil
+      withTransaction(mountTx) {
+        isPlayerDismissing = false
+        isFullPlayerAnimatingIn = false
+        isPlayerOverlayVisible = false
+      }
 
-        transitionResetTask?.cancel()
-        presentAnimationTask?.cancel()
-
-        let currentTravel = max(overlayHeight, transitionTravelHeight, 600)
-        transitionTravelHeight = currentTravel
-
-        var peerTx = Transaction()
-        peerTx.animation = nil
-        peerTx.disablesAnimations = true
-        withTransaction(peerTx) {
-            isPlayerTransitionActive = true
-            if presented {
-                showCompactLyrics = false
-            }
-            localShowPlayer = presented
-            navigation.showPlayer = presented
+      presentAnimationTask = Task { @MainActor in
+        await Task.yield()
+        guard !Task.isCancelled, generation == transitionGeneration else { return }
+        let enterAnim: Animation =
+          reduceMotion
+          ? .easeOut(duration: 0.18)
+          : .timingCurve(0.22, 0.88, 0.32, 1.0, duration: 0.36)
+        withAnimation(enterAnim) {
+          isPlayerOverlayVisible = true
+          isFullPlayerAnimatingIn = true
         }
+      }
+    } else {
+      var dismissTx = Transaction()
+      dismissTx.animation = nil
+      dismissTx.disablesAnimations = true
+      withTransaction(dismissTx) {
+        isPlayerDismissing = true
+      }
 
-        if presented {
-            var mountTx = Transaction()
-            mountTx.animation = nil
-            withTransaction(mountTx) {
-                isPlayerDismissing = false
-                isFullPlayerAnimatingIn = false
-                isPlayerOverlayVisible = false
-            }
-
-            presentAnimationTask = Task { @MainActor in
-                await Task.yield()
-                guard !Task.isCancelled, generation == transitionGeneration else { return }
-                let enterAnim: Animation = reduceMotion
-                    ? .easeOut(duration: 0.18)
-                    : .timingCurve(0.22, 0.88, 0.32, 1.0, duration: 0.36)
-                withAnimation(enterAnim) {
-                    isPlayerOverlayVisible = true
-                    isFullPlayerAnimatingIn = true
-                }
-            }
-        } else {
-            var dismissTx = Transaction()
-            dismissTx.animation = nil
-            dismissTx.disablesAnimations = true
-            withTransaction(dismissTx) {
-                isPlayerDismissing = true
-            }
-
-            let exitAnim: Animation = reduceMotion
-                ? .easeInOut(duration: 0.18)
-                : .timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.32)
-            withAnimation(exitAnim) {
-                isPlayerOverlayVisible = false
-                isFullPlayerAnimatingIn = false
-            }
-        }
-
-        transitionResetTask = Task { @MainActor in
-            let resetMs: UInt64 = presented ? 440 : 400
-            try? await Task.sleep(for: .milliseconds(resetMs))
-            guard !Task.isCancelled, generation == transitionGeneration else { return }
-            var resetTx = Transaction()
-            resetTx.animation = nil
-            resetTx.disablesAnimations = true
-            withTransaction(resetTx) {
-                isPlayerTransitionActive = false
-                isPlayerDismissing = false
-            }
-        }
+      let exitAnim: Animation =
+        reduceMotion
+        ? .easeInOut(duration: 0.18)
+        : .timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.32)
+      withAnimation(exitAnim) {
+        isPlayerOverlayVisible = false
+        isFullPlayerAnimatingIn = false
+      }
     }
 
-    private func presentInWindowPlayer() {
-        setPlayerPresented(true)
+    transitionResetTask = Task { @MainActor in
+      let resetMs: UInt64 = presented ? 440 : 400
+      try? await Task.sleep(for: .milliseconds(resetMs))
+      guard !Task.isCancelled, generation == transitionGeneration else { return }
+      var resetTx = Transaction()
+      resetTx.animation = nil
+      resetTx.disablesAnimations = true
+      withTransaction(resetTx) {
+        isPlayerTransitionActive = false
+        isPlayerDismissing = false
+      }
     }
+  }
 
-    private func dismissInWindowPlayer() {
-        setPlayerPresented(false)
+  private func presentInWindowPlayer() {
+    setPlayerPresented(true)
+  }
+
+  private func dismissInWindowPlayer() {
+    setPlayerPresented(false)
+  }
+
+  private func syncResolvedLayout(for size: CGSize) {
+    if size.height.isFinite, size.height > 0 {
+      overlayHeight = size.height
     }
-
-    private func syncResolvedLayout(for size: CGSize) {
-        if size.height.isFinite, size.height > 0 {
-            overlayHeight = size.height
-        }
-        guard fixedLayout == nil else {
-            activeLayout = fixedLayout ?? .sidebar
-            return
-        }
-        let width = size.width
-        guard width.isFinite, width > 0 else { return }
-        if lastTrackedWidth == 0 || abs(width - lastTrackedWidth) > 2.0 {
-            lastTrackedWidth = width
-            let resolved = AppLayout.resolve(width: width)
-            if resolved != activeLayout {
-                activeLayout = resolved
-            }
-        }
+    guard fixedLayout == nil else {
+      activeLayout = fixedLayout ?? .sidebar
+      return
     }
+    let width = size.width
+    guard width.isFinite, width > 0 else { return }
+    if lastTrackedWidth == 0 || abs(width - lastTrackedWidth) > 2.0 {
+      lastTrackedWidth = width
+      let resolved = AppLayout.resolve(width: width)
+      if resolved != activeLayout {
+        activeLayout = resolved
+      }
+    }
+  }
 
-    var body: some View {
-        @Bindable var player = player
-        let layout = fixedLayout ?? activeLayout
-        let inWindowPlayer = AppLayout.usesInWindowPlayer(for: layout)
-        let isInWindowPlayerActive = inWindowPlayer && isPlayerOverlayVisible
-        let showingCompactLyricsOverlay = layout == .compact && showCompactLyrics && !localShowPlayer
+  var body: some View {
+    @Bindable var player = player
+    let layout = fixedLayout ?? activeLayout
+    let inWindowPlayer = AppLayout.usesInWindowPlayer(for: layout)
+    let isInWindowPlayerActive = inWindowPlayer && isPlayerOverlayVisible
+    let showingCompactLyricsOverlay = layout == .compact && showCompactLyrics && !localShowPlayer
 
-        ZStack {
-            if layout == .compact {
-                ThemeBackdropView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .modifier(WithoutAnimationModifier(disabled: true))
-                    .modifier(SuppressPlayerTransitionOnPeerModifier(isPlayerTransitionActive: isPlayerTransitionActive))
-                    .animation(nil, value: isPlayerOverlayVisible)
-            }
+    ZStack {
+      if layout == .compact {
+        ThemeBackdropView()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .modifier(WithoutAnimationModifier(disabled: true))
+          .modifier(
+            SuppressPlayerTransitionOnPeerModifier(
+              isPlayerTransitionActive: isPlayerTransitionActive)
+          )
+          .animation(nil, value: isPlayerOverlayVisible)
+      }
 
-            Group {
-                switch layout {
-                case .compact:
-                    tabs
-                case .sidebar:
-                    let activeSidebarSelection = navigation.sidebarSelection ?? .queues
-                    let initialInspectorPresented = navigation.sidePanel != nil
-                        && !(activeSidebarSelection == .queues && navigation.sidePanel == .queue)
-                    SidebarRootView(
-                        initialInspectorPresented: initialInspectorPresented,
-                        isPlayerTransitionActive: isPlayerTransitionActive
-                    ) {
-                        presentInWindowPlayer()
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .modifier(WithoutAnimationModifier(disabled: isPlayerTransitionActive))
-            .modifier(SuppressPlayerTransitionOnPeerModifier(isPlayerTransitionActive: isPlayerTransitionActive))
-            .animation(nil, value: isPlayerOverlayVisible)
-            .animation(nil, value: isPlayerTransitionActive)
-            .allowsHitTesting(!showingCompactLyricsOverlay && !isInWindowPlayerActive)
-            .accessibilityHidden(showingCompactLyricsOverlay || isInWindowPlayerActive)
+      Group {
+        switch layout {
+        case .compact:
+          tabs
+        case .sidebar:
+          let activeSidebarSelection = navigation.sidebarSelection ?? .queues
+          let initialInspectorPresented =
+            navigation.sidePanel != nil
+            && !(activeSidebarSelection == .queues && navigation.sidePanel == .queue)
+          SidebarRootView(
+            initialInspectorPresented: initialInspectorPresented,
+            isPlayerTransitionActive: isPlayerTransitionActive
+          ) {
+            presentInWindowPlayer()
+          }
+        }
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+      .modifier(WithoutAnimationModifier(disabled: isPlayerTransitionActive))
+      .modifier(
+        SuppressPlayerTransitionOnPeerModifier(isPlayerTransitionActive: isPlayerTransitionActive)
+      )
+      .animation(nil, value: isPlayerOverlayVisible)
+      .animation(nil, value: isPlayerTransitionActive)
+      .allowsHitTesting(!showingCompactLyricsOverlay && !isInWindowPlayerActive)
+      .accessibilityHidden(showingCompactLyricsOverlay || isInWindowPlayerActive)
 
-            if showingCompactLyricsOverlay {
-                compactLyricsOverlay {
-                    withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
-                        showCompactLyrics = false
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1.0 : 0.985)))
-                .zIndex(1)
-            }
-
-            if isInWindowPlayerActive {
-                let playerTransition: AnyTransition = reduceMotion
-                    ? .opacity
-                    : .move(edge: .bottom)
-
-                fullPlayerView {
-                    dismissInWindowPlayer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(red: 0.10, green: 0.08, blue: 0.14))
-                .ignoresSafeArea()
-                .transition(playerTransition)
-                .allowsHitTesting(localShowPlayer)
-                .zIndex(2)
-            }
-
-            let toastPadding: CGFloat = layout == .sidebar
-                ? 96
-                : (player.currentTrack == nil ? 64 : 124)
-            ToastOverlayView(bottomPadding: toastPadding)
-                .modifier(WithoutAnimationModifier(disabled: true))
-                .modifier(SuppressPlayerTransitionOnPeerModifier(isPlayerTransitionActive: isPlayerTransitionActive))
-                .animation(nil, value: isPlayerOverlayVisible)
-                .zIndex(3)
+      if showingCompactLyricsOverlay {
+        compactLyricsOverlay {
+          withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
+            showCompactLyrics = false
+          }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
+        .transition(.opacity.combined(with: .scale(scale: reduceMotion ? 1.0 : 0.985)))
+        .zIndex(1)
+      }
+
+      if isInWindowPlayerActive {
+        let playerTransition: AnyTransition =
+          reduceMotion
+          ? .opacity
+          : .move(edge: .bottom)
+
+        fullPlayerView {
+          dismissInWindowPlayer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(red: 0.10, green: 0.08, blue: 0.14))
         .ignoresSafeArea()
+        .transition(playerTransition)
+        .allowsHitTesting(localShowPlayer)
+        .zIndex(2)
+      }
+
+      let toastPadding: CGFloat =
+        layout == .sidebar
+        ? 96
+        : (player.currentTrack == nil ? 64 : 124)
+      ToastOverlayView(bottomPadding: toastPadding)
+        .modifier(WithoutAnimationModifier(disabled: true))
         .modifier(
-            ForceHideTitlebarSeparatorModifier(
-                overlayVisible: isInWindowPlayerActive,
-                transitionActive: isPlayerTransitionActive
-            )
+          SuppressPlayerTransitionOnPeerModifier(isPlayerTransitionActive: isPlayerTransitionActive)
         )
-        .background {
-            if fixedLayout == nil {
-                GeometryReader { proxy in
-                    Color.clear
-                        .onAppear {
-                            syncResolvedLayout(for: proxy.size)
-                        }
-                        .onChange(of: proxy.size) { _, newSize in
-                            syncResolvedLayout(for: newSize)
-                        }
-                }
-            }
-        }
-        .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: showCompactLyrics)
-        .animation(TimbreMotion.panelToggle(reduceMotion: reduceMotion), value: navigation.showCommandPalette)
-        .onChange(of: layout) { _, newLayout in
-            if newLayout == .sidebar && showCompactLyrics {
-                showCompactLyrics = false
-                navigation.sidePanel = .lyrics
-            }
-        }
-        // The full player is an in-window overlay on macOS / wide windows.
-        .sheet(isPresented: playerShown(when: !inWindowPlayer)) {
-            fullPlayerView()
-                .modifier(RootPlayerSheetPresentationModifier())
-        }
-        .applyTheme(themeManager)
-        .onAppear {
-            if !didApplyInitialPlayerState {
-                didApplyInitialPlayerState = true
-                if initialShowPlayer {
-                    localShowPlayer = true
-                    isPlayerOverlayVisible = true
-                    isFullPlayerAnimatingIn = true
-                    navigation.showPlayer = true
-                }
-            }
-        }
-        .onChange(of: navigation.showPlayer) { _, newValue in
-            if newValue {
-                showCompactLyrics = false
-            }
-            if newValue != localShowPlayer {
-                setPlayerPresented(newValue)
-            }
-        }
-        .modifier(NewPlaylistAlert())
-        .modifier(SongInfoHostModifier())
-        .modifier(DeleteConfirmHostModifier())
-        .alert(L10n.tr("Playback Problem"), isPresented: Binding(get: { player.errorMessage != nil }, set: { if !$0 { player.errorMessage = nil } })) {
-            Button(L10n.tr("OK"), role: .cancel) {}
-        } message: {
-            Text(player.errorMessage ?? "")
-        }
+        .animation(nil, value: isPlayerOverlayVisible)
+        .zIndex(3)
     }
-
-    @ViewBuilder
-    private var tabs: some View {
-        macCompactTabs
-    }
-
-    private var macCompactTabs: some View {
-        @Bindable var navigation = navigation
-        return VStack(spacing: 0) {
-            MacCompactTabBar(
-                selectedTab: Binding(
-                    get: { navigation.selectedTab },
-                    set: { newTab in
-                        showCompactLyrics = false
-                        previousNonQueueTab = nil
-                        if newTab != navigation.selectedTab,
-                           navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                            navigation.isSearchPresented = false
-                        }
-                        navigation.selectedTab = newTab
-                    }
-                ),
-                onReselect: handleTabReselect
-            )
-
-            macActiveTabContent
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if player.currentTrack != nil {
-                Divider().opacity(0.35)
-                miniPlayer(isGlassAccessory: false)
-                    .background {
-                        ThemeBackdropView(role: .playerBar)
-                    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .clipped()
+    .ignoresSafeArea()
+    .modifier(
+      ForceHideTitlebarSeparatorModifier(
+        overlayVisible: isInWindowPlayerActive,
+        transitionActive: isPlayerTransitionActive
+      )
+    )
+    .background {
+      if fixedLayout == nil {
+        GeometryReader { proxy in
+          Color.clear
+            .onAppear {
+              syncResolvedLayout(for: proxy.size)
+            }
+            .onChange(of: proxy.size) { _, newSize in
+              syncResolvedLayout(for: newSize)
             }
         }
-        .background {
-            if !themeManager.hasCustomBackdrop {
-                RootPlatformColors.defaultWindowBackground
-            }
-        }
+      }
     }
-
-    @ViewBuilder
-    private var macActiveTabContent: some View {
-        @Bindable var navigation = navigation
-        switch navigation.selectedTab {
-        case .folders:
-            EmptyView()
-        case .library:
-            NavigationStack(path: $navigation.libraryPath) {
-                LibraryView()
-                    .background { ThemeBackdropView() }
-            }
-        case .queues:
-            NavigationStack {
-                QueuesView()
-                    .background { ThemeBackdropView() }
-            }
-        case .stats:
-            NavigationStack {
-                StatsView()
-                    .background { ThemeBackdropView() }
-            }
-        }
-    }
-
-    private func handleTabReselect(_ tab: AppTab) {
+    .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: showCompactLyrics)
+    .animation(
+      TimbreMotion.panelToggle(reduceMotion: reduceMotion), value: navigation.showCommandPalette
+    )
+    .onChange(of: layout) { _, newLayout in
+      if newLayout == .sidebar && showCompactLyrics {
         showCompactLyrics = false
-        switch tab {
-        case .library:
-            if !navigation.libraryPath.isEmpty {
-                navigation.libraryPath = NavigationPath()
+        navigation.sidePanel = .lyrics
+      }
+    }
+    .sheet(isPresented: playerShown(when: !inWindowPlayer)) {
+      fullPlayerView()
+        .modifier(RootPlayerSheetPresentationModifier())
+    }
+    .applyTheme(themeManager)
+    .onAppear {
+      if !didApplyInitialPlayerState {
+        didApplyInitialPlayerState = true
+        if initialShowPlayer {
+          localShowPlayer = true
+          isPlayerOverlayVisible = true
+          isFullPlayerAnimatingIn = true
+          navigation.showPlayer = true
+        }
+      }
+    }
+    .onChange(of: navigation.showPlayer) { _, newValue in
+      if newValue {
+        showCompactLyrics = false
+      }
+      if newValue != localShowPlayer {
+        setPlayerPresented(newValue)
+      }
+    }
+    .modifier(NewPlaylistAlert())
+    .modifier(SongInfoHostModifier())
+    .modifier(DeleteConfirmHostModifier())
+    .alert(
+      L10n.tr("Playback Problem"),
+      isPresented: Binding(
+        get: { player.errorMessage != nil }, set: { if !$0 { player.errorMessage = nil } })
+    ) {
+      Button(L10n.tr("OK"), role: .cancel) {}
+    } message: {
+      Text(player.errorMessage ?? "")
+    }
+  }
+
+  @ViewBuilder
+  private var tabs: some View {
+    macCompactTabs
+  }
+
+  private var macCompactTabs: some View {
+    @Bindable var navigation = navigation
+    return VStack(spacing: 0) {
+      MacCompactTabBar(
+        selectedTab: Binding(
+          get: { navigation.selectedTab },
+          set: { newTab in
+            showCompactLyrics = false
+            previousNonQueueTab = nil
+            if newTab != navigation.selectedTab,
+              navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            {
+              navigation.isSearchPresented = false
             }
-        case .folders, .queues, .stats:
-            break
-        }
-    }
+            navigation.selectedTab = newTab
+          }
+        ),
+        onReselect: handleTabReselect
+      )
 
-    private func playerShown(when active: Bool) -> Binding<Bool> {
-        Binding(
-            get: { localShowPlayer && active },
-            set: { newValue in
-                guard active else { return }
-                localShowPlayer = newValue
-                navigation.showPlayer = newValue
-            }
-        )
-    }
+      macActiveTabContent
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-    // The stores are handed over explicitly: on the Mac the player is first evaluated before it
-    // inherits them from this view, and reading a missing store stops the app.
-    private func fullPlayerView(onClose: (() -> Void)? = nil) -> some View {
-        let artworkKey = player.currentTrack?.artworkKey
-        let initialArtwork: NSImage? = artworkKey.flatMap { key in
-            library.artwork.image(forKey: key)
-        }
-        let initialPalette = PlayerPaletteCache.palette(forKey: artworkKey, artwork: initialArtwork)
-
-        return FullPlayerView(
-            initialArtwork: initialArtwork,
-            initialPalette: initialPalette,
-            onClose: onClose
-        )
-        .environment(player)
-        .environment(library)
-        .environment(queues)
-        .environment(history)
-        .environment(\.appNavigation, navigation)
-        .environment(\.lyricsStore, lyricsStore)
-        .environment(\.languageManager, languageManager)
-        .environment(\.locale, languageManager.effectiveLocale)
-        .applyTheme(themeManager)
+      if player.currentTrack != nil {
+        Divider().opacity(0.35)
+        miniPlayer(isGlassAccessory: false)
+          .background {
+            ThemeBackdropView(role: .playerBar)
+          }
+      }
     }
-
-    private func compactLyricsOverlay(onDone: @escaping () -> Void) -> some View {
-        LyricsView(isOverlay: true, onDone: onDone)
-            .environment(player)
-            .environment(library)
-            .environment(queues)
-            .environment(history)
-            .environment(\.appNavigation, navigation)
-            .environment(\.lyricsStore, lyricsStore)
-            .environment(\.languageManager, languageManager)
-            .environment(\.locale, languageManager.effectiveLocale)
-            .applyTheme(themeManager)
+    .background {
+      if !themeManager.hasCustomBackdrop {
+        RootPlatformColors.defaultWindowBackground
+      }
     }
+  }
 
-    private func miniPlayer(isGlassAccessory: Bool) -> some View {
-        let open = {
-            presentInWindowPlayer()
-        }
-        let toggleLyrics = {
-            withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
-                showCompactLyrics.toggle()
-            }
-        }
-        let toggleQueue = {
-            withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
-                showCompactLyrics = false
-                if navigation.selectedTab != .queues {
-                    previousNonQueueTab = navigation.selectedTab
-                    navigation.selectedTab = .queues
-                } else if let prev = previousNonQueueTab {
-                    navigation.selectedTab = prev
-                    previousNonQueueTab = nil
-                }
-            }
-        }
-        return MiniPlayerView(
-            isGlassAccessory: isGlassAccessory,
-            isLyricsActive: showCompactLyrics,
-            onLyrics: toggleLyrics,
-            isQueueActive: !showCompactLyrics && navigation.selectedTab == .queues,
-            onQueue: toggleQueue,
-            onOpen: open
-        )
+  @ViewBuilder
+  private var macActiveTabContent: some View {
+    @Bindable var navigation = navigation
+    switch navigation.selectedTab {
+    case .folders:
+      EmptyView()
+    case .library:
+      NavigationStack(path: $navigation.libraryPath) {
+        LibraryView()
+          .background { ThemeBackdropView() }
+      }
+    case .queues:
+      NavigationStack {
+        QueuesView()
+          .background { ThemeBackdropView() }
+      }
+    case .stats:
+      NavigationStack {
+        StatsView()
+          .background { ThemeBackdropView() }
+      }
     }
+  }
+
+  private func handleTabReselect(_ tab: AppTab) {
+    showCompactLyrics = false
+    switch tab {
+    case .library:
+      if !navigation.libraryPath.isEmpty {
+        navigation.libraryPath = NavigationPath()
+      }
+    case .folders, .queues, .stats:
+      break
+    }
+  }
+
+  private func playerShown(when active: Bool) -> Binding<Bool> {
+    Binding(
+      get: { localShowPlayer && active },
+      set: { newValue in
+        guard active else { return }
+        localShowPlayer = newValue
+        navigation.showPlayer = newValue
+      }
+    )
+  }
+
+  private func fullPlayerView(onClose: (() -> Void)? = nil) -> some View {
+    let artworkKey = player.currentTrack?.artworkKey
+    let initialArtwork: NSImage? = artworkKey.flatMap { key in
+      library.artwork.image(forKey: key)
+    }
+    let initialPalette = PlayerPaletteCache.palette(forKey: artworkKey, artwork: initialArtwork)
+
+    return FullPlayerView(
+      initialArtwork: initialArtwork,
+      initialPalette: initialPalette,
+      onClose: onClose
+    )
+    .environment(player)
+    .environment(library)
+    .environment(queues)
+    .environment(history)
+    .environment(\.appNavigation, navigation)
+    .environment(\.lyricsStore, lyricsStore)
+    .environment(\.languageManager, languageManager)
+    .environment(\.locale, languageManager.effectiveLocale)
+    .applyTheme(themeManager)
+  }
+
+  private func compactLyricsOverlay(onDone: @escaping () -> Void) -> some View {
+    LyricsView(isOverlay: true, onDone: onDone)
+      .environment(player)
+      .environment(library)
+      .environment(queues)
+      .environment(history)
+      .environment(\.appNavigation, navigation)
+      .environment(\.lyricsStore, lyricsStore)
+      .environment(\.languageManager, languageManager)
+      .environment(\.locale, languageManager.effectiveLocale)
+      .applyTheme(themeManager)
+  }
+
+  private func miniPlayer(isGlassAccessory: Bool) -> some View {
+    let open = {
+      presentInWindowPlayer()
+    }
+    let toggleLyrics = {
+      withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
+        showCompactLyrics.toggle()
+      }
+    }
+    let toggleQueue = {
+      withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
+        showCompactLyrics = false
+        if navigation.selectedTab != .queues {
+          previousNonQueueTab = navigation.selectedTab
+          navigation.selectedTab = .queues
+        } else if let prev = previousNonQueueTab {
+          navigation.selectedTab = prev
+          previousNonQueueTab = nil
+        }
+      }
+    }
+    return MiniPlayerView(
+      isGlassAccessory: isGlassAccessory,
+      isLyricsActive: showCompactLyrics,
+      onLyrics: toggleLyrics,
+      isQueueActive: !showCompactLyrics && navigation.selectedTab == .queues,
+      onQueue: toggleQueue,
+      onOpen: open
+    )
+  }
 }
 
-private extension AppTab {
-    @MainActor
-    var localizedTitle: String {
-        switch self {
-        case .folders: L10n.tr("Folders")
-        case .library: L10n.tr("Library")
-        case .queues: L10n.tr("Queues")
-        case .stats: L10n.tr("Stats")
-        }
+extension AppTab {
+  @MainActor
+  fileprivate var localizedTitle: String {
+    switch self {
+    case .folders: L10n.tr("Folders")
+    case .library: L10n.tr("Library")
+    case .queues: L10n.tr("Queues")
+    case .stats: L10n.tr("Stats")
     }
+  }
 
-    var systemImage: String {
-        switch self {
-        case .folders: "folder"
-        case .library: "music.note.list"
-        case .queues: "list.bullet"
-        case .stats: "chart.bar"
-        }
+  fileprivate var systemImage: String {
+    switch self {
+    case .folders: "folder"
+    case .library: "music.note.list"
+    case .queues: "list.bullet"
+    case .stats: "chart.bar"
     }
+  }
 }
 
-/// Self-contained SwiftUI top tab switcher for narrow Mac windows.
 private struct MacCompactTabBar: View {
-    @Binding var selectedTab: AppTab
-    let onReselect: (AppTab) -> Void
+  @Binding var selectedTab: AppTab
+  let onReselect: (AppTab) -> Void
 
-    @Environment(\.themeManager) private var themeManager
-    @Environment(\.colorScheme) private var colorScheme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Namespace private var selectionNamespace
-    @State private var hoveredTab: AppTab?
-    @State private var containerWidth: CGFloat = 0
+  @Environment(\.themeManager) private var themeManager
+  @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Namespace private var selectionNamespace
+  @State private var hoveredTab: AppTab?
+  @State private var containerWidth: CGFloat = 0
 
-    private var isTightWidth: Bool {
-        containerWidth > 0 && containerWidth < 420
+  private var isTightWidth: Bool {
+    containerWidth > 0 && containerWidth < 420
+  }
+
+  var body: some View {
+    HStack(spacing: 0) {
+      Spacer(minLength: 0)
+      pillSwitcher
+      Spacer(minLength: 0)
     }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 0)
-            pillSwitcher
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, isTightWidth ? 8 : 12)
-        .padding(.top, 8)
-        .padding(.bottom, 4)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { newWidth in
-            containerWidth = newWidth
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("mac.compactTabBar")
+    .padding(.horizontal, isTightWidth ? 8 : 12)
+    .padding(.top, 8)
+    .padding(.bottom, 4)
+    .onGeometryChange(for: CGFloat.self) {
+      $0.size.width
+    } action: { newWidth in
+      containerWidth = newWidth
     }
+    .accessibilityElement(children: .contain)
+    .accessibilityIdentifier("mac.compactTabBar")
+  }
 
-    @ViewBuilder
-    private var pillSwitcher: some View {
-        let tabsRow = HStack(spacing: isTightWidth ? 1 : 2) {
-            ForEach(AppTab.allCases, id: \.self) { tab in
-                tabButton(for: tab)
-            }
-        }
-        .padding(3)
-
-        if #available(macOS 26.0, *) {
-            GlassEffectContainer(spacing: 4) {
-                tabsRow
-                    .glassEffect(.regular.interactive(), in: Capsule())
-            }
-        } else {
-            tabsRow
-                .background {
-                    Capsule()
-                        .fill(.regularMaterial)
-                        .overlay {
-                            Capsule()
-                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
-                        }
-                        .allowsHitTesting(false)
-                }
-        }
+  @ViewBuilder
+  private var pillSwitcher: some View {
+    let tabsRow = HStack(spacing: isTightWidth ? 1 : 2) {
+      ForEach(AppTab.allCases, id: \.self) { tab in
+        tabButton(for: tab)
+      }
     }
+    .padding(3)
 
-    private func tabButton(for tab: AppTab) -> some View {
-        let isSelected = selectedTab == tab
-        let isHovered = hoveredTab == tab
-        let labelFont: Font = isTightWidth
-            ? .footnote.weight(isSelected ? .semibold : .medium)
-            : .subheadline.weight(isSelected ? .semibold : .medium)
-        let iconFont: Font = isTightWidth
-            ? .footnote.weight(isSelected ? .semibold : .regular)
-            : .subheadline.weight(isSelected ? .semibold : .regular)
-        return Button {
-            if isSelected {
-                onReselect(tab)
-            } else {
-                withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
-                    selectedTab = tab
-                }
-            }
-        } label: {
-            HStack(spacing: isTightWidth ? 4 : 5) {
-                Image(systemName: tab.systemImage)
-                    .font(iconFont)
-                    .foregroundStyle(isSelected ? themeManager.accentColor : .secondary)
-                    .fixedSize()
-                Text(tab.localizedTitle)
-                    .font(labelFont)
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.78)
-            }
-            .padding(.horizontal, isTightWidth ? 7 : 9)
-            .padding(.vertical, 6)
-            .background {
-                if isSelected {
-                    selectedPillBackground
-                } else if isHovered {
-                    Capsule()
-                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(
-            MacCompactTabButtonStyle(
-                isSelected: isSelected,
-                accentColor: themeManager.accentColor,
-                reduceMotion: reduceMotion
-            )
-        )
-        .onHover { hovering in
-            if hovering {
-                hoveredTab = tab
-            } else if hoveredTab == tab {
-                hoveredTab = nil
-            }
-        }
-        .animation(TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: hoveredTab)
-        .accessibilityLabel(tab.localizedTitle)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("mac.compactTab.\(tab.rawValue)")
-    }
-
-    @ViewBuilder
-    private var selectedPillBackground: some View {
-        let thumbFill = Capsule()
-            .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.primary.opacity(0.08))
+    if #available(macOS 26.0, *) {
+      GlassEffectContainer(spacing: 4) {
+        tabsRow
+          .glassEffect(.regular.interactive(), in: Capsule())
+      }
+    } else {
+      tabsRow
+        .background {
+          Capsule()
+            .fill(.regularMaterial)
             .overlay {
-                Capsule()
-                    .strokeBorder(
-                        Color.white.opacity(colorScheme == .dark ? 0.20 : 0.45),
-                        lineWidth: 0.5
-                    )
+              Capsule()
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.75)
             }
-        if reduceMotion {
-            thumbFill
-        } else {
-            thumbFill.matchedGeometryEffect(id: "activeTabIndicator", in: selectionNamespace)
+            .allowsHitTesting(false)
         }
     }
+  }
+
+  private func tabButton(for tab: AppTab) -> some View {
+    let isSelected = selectedTab == tab
+    let isHovered = hoveredTab == tab
+    let labelFont: Font =
+      isTightWidth
+      ? .footnote.weight(isSelected ? .semibold : .medium)
+      : .subheadline.weight(isSelected ? .semibold : .medium)
+    let iconFont: Font =
+      isTightWidth
+      ? .footnote.weight(isSelected ? .semibold : .regular)
+      : .subheadline.weight(isSelected ? .semibold : .regular)
+    return Button {
+      if isSelected {
+        onReselect(tab)
+      } else {
+        withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
+          selectedTab = tab
+        }
+      }
+    } label: {
+      HStack(spacing: isTightWidth ? 4 : 5) {
+        Image(systemName: tab.systemImage)
+          .font(iconFont)
+          .foregroundStyle(isSelected ? themeManager.accentColor : .secondary)
+          .fixedSize()
+        Text(tab.localizedTitle)
+          .font(labelFont)
+          .foregroundStyle(isSelected ? .primary : .secondary)
+          .lineLimit(1)
+          .minimumScaleFactor(0.78)
+      }
+      .padding(.horizontal, isTightWidth ? 7 : 9)
+      .padding(.vertical, 6)
+      .background {
+        if isSelected {
+          selectedPillBackground
+        } else if isHovered {
+          Capsule()
+            .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05))
+        }
+      }
+      .contentShape(Capsule())
+    }
+    .buttonStyle(
+      MacCompactTabButtonStyle(
+        isSelected: isSelected,
+        accentColor: themeManager.accentColor,
+        reduceMotion: reduceMotion
+      )
+    )
+    .onHover { hovering in
+      if hovering {
+        hoveredTab = tab
+      } else if hoveredTab == tab {
+        hoveredTab = nil
+      }
+    }
+    .animation(TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: hoveredTab)
+    .accessibilityLabel(tab.localizedTitle)
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+    .accessibilityIdentifier("mac.compactTab.\(tab.rawValue)")
+  }
+
+  @ViewBuilder
+  private var selectedPillBackground: some View {
+    let thumbFill = Capsule()
+      .fill(colorScheme == .dark ? Color.white.opacity(0.16) : Color.primary.opacity(0.08))
+      .overlay {
+        Capsule()
+          .strokeBorder(
+            Color.white.opacity(colorScheme == .dark ? 0.20 : 0.45),
+            lineWidth: 0.5
+          )
+      }
+    if reduceMotion {
+      thumbFill
+    } else {
+      thumbFill.matchedGeometryEffect(id: "activeTabIndicator", in: selectionNamespace)
+    }
+  }
 }
 
 private struct MacCompactTabButtonStyle: ButtonStyle {
-    let isSelected: Bool
-    let accentColor: Color
-    let reduceMotion: Bool
+  let isSelected: Bool
+  let accentColor: Color
+  let reduceMotion: Bool
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background {
-                if configuration.isPressed {
-                    Capsule()
-                        .fill(isSelected ? accentColor.opacity(0.10) : Color.primary.opacity(0.08))
-                }
-            }
-            .scaleEffect(!reduceMotion && configuration.isPressed ? 0.98 : 1.0)
-            .animation(TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: configuration.isPressed)
-    }
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .background {
+        if configuration.isPressed {
+          Capsule()
+            .fill(isSelected ? accentColor.opacity(0.10) : Color.primary.opacity(0.08))
+        }
+      }
+      .scaleEffect(!reduceMotion && configuration.isPressed ? 0.98 : 1.0)
+      .animation(
+        TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: configuration.isPressed)
+  }
 }

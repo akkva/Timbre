@@ -5,694 +5,711 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// Semantic version (`major.minor.patch`) parsed from release tags or bundle strings.
 struct AppVersion: Comparable, Equatable, Hashable, Codable, Sendable, CustomStringConvertible {
-    let major: Int
-    let minor: Int
-    let patch: Int
+  let major: Int
+  let minor: Int
+  let patch: Int
 
-    var description: String { "\(major).\(minor).\(patch)" }
+  var description: String { "\(major).\(minor).\(patch)" }
 
-    init(major: Int, minor: Int, patch: Int) {
-        self.major = major
-        self.minor = minor
-        self.patch = patch
+  init(major: Int, minor: Int, patch: Int) {
+    self.major = major
+    self.minor = minor
+    self.patch = patch
+  }
+
+  init?(_ raw: String) {
+    var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if s.hasPrefix("v.") || s.hasPrefix("V.") {
+      s.removeFirst(2)
+    } else if s.hasPrefix("v") || s.hasPrefix("V") {
+      s.removeFirst(1)
+    }
+    guard !s.isEmpty else { return nil }
+
+    let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count == 2 || parts.count == 3 else { return nil }
+
+    var nums: [Int] = []
+    nums.reserveCapacity(parts.count)
+    for part in parts {
+      guard !part.isEmpty,
+        part.allSatisfy({ $0.isASCII && $0.isNumber }),
+        let value = Int(part),
+        value >= 0
+      else {
+        return nil
+      }
+      nums.append(value)
     }
 
-    /// Parses strings like `"v1.1.1"`, `"V.1.1.1"`, `"1.10.0"`, or `"1.2"` (treating missing patch as `0`).
-    init?(_ raw: String) {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.hasPrefix("v.") || s.hasPrefix("V.") {
-            s.removeFirst(2)
-        } else if s.hasPrefix("v") || s.hasPrefix("V") {
-            s.removeFirst(1)
-        }
-        guard !s.isEmpty else { return nil }
+    self.major = nums[0]
+    self.minor = nums[1]
+    self.patch = nums.count == 3 ? nums[2] : 0
+  }
 
-        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
-        guard parts.count == 2 || parts.count == 3 else { return nil }
+  static func < (lhs: AppVersion, rhs: AppVersion) -> Bool {
+    (lhs.major, lhs.minor, lhs.patch) < (rhs.major, rhs.minor, rhs.patch)
+  }
 
-        var nums: [Int] = []
-        nums.reserveCapacity(parts.count)
-        for part in parts {
-            guard !part.isEmpty,
-                  part.allSatisfy({ $0.isASCII && $0.isNumber }),
-                  let value = Int(part),
-                  value >= 0 else {
-                return nil
-            }
-            nums.append(value)
-        }
-
-        self.major = nums[0]
-        self.minor = nums[1]
-        self.patch = nums.count == 3 ? nums[2] : 0
-    }
-
-    static func < (lhs: AppVersion, rhs: AppVersion) -> Bool {
-        (lhs.major, lhs.minor, lhs.patch) < (rhs.major, rhs.minor, rhs.patch)
-    }
-
-    static var current: AppVersion {
-        let raw = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
-        return AppVersion(raw) ?? AppVersion(major: 0, minor: 0, patch: 0)
-    }
+  static var current: AppVersion {
+    let raw = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+    return AppVersion(raw) ?? AppVersion(major: 0, minor: 0, patch: 0)
+  }
 }
 
 struct ReleaseAsset: Codable, Equatable, Hashable, Sendable {
-    let name: String
-    let browserDownloadURL: URL
-    let size: Int64
+  let name: String
+  let browserDownloadURL: URL
+  let size: Int64
 
-    enum CodingKeys: String, CodingKey {
-        case name
-        case browserDownloadURL = "browser_download_url"
-        case size
-    }
+  enum CodingKeys: String, CodingKey {
+    case name
+    case browserDownloadURL = "browser_download_url"
+    case size
+  }
 
-    init(name: String, browserDownloadURL: URL, size: Int64 = 0) {
-        self.name = name
-        self.browserDownloadURL = browserDownloadURL
-        self.size = size
-    }
+  init(name: String, browserDownloadURL: URL, size: Int64 = 0) {
+    self.name = name
+    self.browserDownloadURL = browserDownloadURL
+    self.size = size
+  }
 }
 
 struct ReleaseInfo: Equatable, Hashable, Sendable {
-    let version: AppVersion
-    let tagName: String
-    let name: String
-    let body: String
-    let htmlURL: URL
-    let publishedAt: Date?
-    let dmgAsset: ReleaseAsset?
-    let sha256Asset: ReleaseAsset?
+  let version: AppVersion
+  let tagName: String
+  let name: String
+  let body: String
+  let htmlURL: URL
+  let publishedAt: Date?
+  let dmgAsset: ReleaseAsset?
+  let sha256Asset: ReleaseAsset?
 }
 
 enum UpdateError: LocalizedError, Equatable {
-    case invalidResponse
-    case httpStatus(Int)
-    case invalidReleaseTag(String)
-    case noDmgAsset(String)
-    case checksumMismatch(expected: String, actual: String)
-    case downloadFailed(String)
-    case installFailed(String)
+  case invalidResponse
+  case httpStatus(Int)
+  case invalidReleaseTag(String)
+  case noDmgAsset(String)
+  case checksumMismatch(expected: String, actual: String)
+  case downloadFailed(String)
+  case installFailed(String)
 
-    var errorDescription: String? {
-        switch self {
-        case .invalidResponse:
-            return L10n.trNonisolated("Received an invalid response from GitHub.")
-        case .httpStatus(let code):
-            return L10n.trNonisolated("Update server returned HTTP %@.", String(code))
-        case .invalidReleaseTag(let tag):
-            return L10n.trNonisolated("Could not parse release version tag “%@”.", tag)
-        case .noDmgAsset(let tag):
-            return L10n.trNonisolated("No macOS disk image (.dmg) was attached to release %@.", tag)
-        case .checksumMismatch(let expected, let actual):
-            return L10n.trNonisolated("SHA-256 verification failed (expected %@…, got %@…).", String(expected.prefix(12)), String(actual.prefix(12)))
-        case .downloadFailed(let detail):
-            return detail
-        case .installFailed(let detail):
-            return detail
-        }
+  var errorDescription: String? {
+    switch self {
+    case .invalidResponse:
+      return L10n.trNonisolated("Received an invalid response from GitHub.")
+    case .httpStatus(let code):
+      return L10n.trNonisolated("Update server returned HTTP %@.", String(code))
+    case .invalidReleaseTag(let tag):
+      return L10n.trNonisolated("Could not parse release version tag “%@”.", tag)
+    case .noDmgAsset(let tag):
+      return L10n.trNonisolated("No macOS disk image (.dmg) was attached to release %@.", tag)
+    case .checksumMismatch(let expected, let actual):
+      return L10n.trNonisolated(
+        "SHA-256 verification failed (expected %@…, got %@…).", String(expected.prefix(12)),
+        String(actual.prefix(12)))
+    case .downloadFailed(let detail):
+      return detail
+    case .installFailed(let detail):
+      return detail
     }
+  }
 }
 
-/// Detached macOS self-updater helper that mounts the verified DMG, atomically swaps the
-/// running `.app` bundle after Timbre exits, strips quarantine, and relaunches it.
 enum MacSelfUpdater {
-    static var isSandboxed: Bool {
-        ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+  static var isSandboxed: Bool {
+    ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] != nil
+  }
+
+  static func makeInstallScript() -> String {
+    """
+    #!/bin/sh
+    set -eu
+    exec >/tmp/timbre-update.log 2>&1
+
+    DMG_PATH="$1"
+    APP_PATH="$2"
+    OLD_PID="$3"
+
+    # Wait up to 30 seconds for the running Timbre process to exit cleanly.
+    i=0
+    while kill -0 "$OLD_PID" >/dev/null 2>&1; do
+      i=$((i + 1))
+      if [ "$i" -ge 150 ]; then
+        break
+      fi
+      sleep 0.2
+    done
+
+    MOUNT_DIR=$(mktemp -d /tmp/timbre-dmg.XXXXXX)
+    STAGE_DIR=$(mktemp -d /tmp/timbre-stage.XXXXXX)
+    cleanup() {
+      hdiutil detach "$MOUNT_DIR" -quiet -force >/dev/null 2>&1 || true
+      rmdir "$MOUNT_DIR" >/dev/null 2>&1 || true
+      rm -rf "$STAGE_DIR" >/dev/null 2>&1 || true
+      rm -f "$DMG_PATH" >/dev/null 2>&1 || true
+      rm -f "$0" >/dev/null 2>&1 || true
+    }
+    trap cleanup EXIT
+
+    hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+
+    SRC_APP="$MOUNT_DIR/Timbre.app"
+    if [ ! -d "$SRC_APP" ]; then
+      SRC_APP=$(find "$MOUNT_DIR" -maxdepth 2 -name "*.app" -type d | head -n 1 || true)
+    fi
+    if [ -z "$SRC_APP" ] || [ ! -d "$SRC_APP" ]; then
+      echo "No .app bundle found inside $DMG_PATH"
+      exit 1
+    fi
+
+    STAGED_APP="$STAGE_DIR/Timbre.app"
+    ditto "$SRC_APP" "$STAGED_APP"
+    xattr -dr com.apple.quarantine "$STAGED_APP" >/dev/null 2>&1 || true
+
+    APP_PARENT=$(dirname "$APP_PATH")
+    NEW_APP="${APP_PATH}.new.$$"
+    OLD_APP="${APP_PATH}.old.$$"
+
+    if [ -w "$APP_PARENT" ] && { [ ! -e "$APP_PATH" ] || [ -w "$APP_PATH" ]; }; then
+      rm -rf "$NEW_APP" "$OLD_APP"
+      ditto "$STAGED_APP" "$NEW_APP"
+      if [ -e "$APP_PATH" ]; then
+        mv "$APP_PATH" "$OLD_APP"
+      fi
+      if ! mv "$NEW_APP" "$APP_PATH"; then
+        if [ -e "$OLD_APP" ] && [ ! -e "$APP_PATH" ]; then
+          mv "$OLD_APP" "$APP_PATH" || true
+        fi
+        exit 1
+      fi
+      rm -rf "$OLD_APP" >/dev/null 2>&1 || true
+    else
+      ESCAPED_STAGED=$(printf '%s' "$STAGED_APP" | sed "s/'/'\\\\\\\\''/g")
+      ESCAPED_APP=$(printf '%s' "$APP_PATH" | sed "s/'/'\\\\\\\\''/g")
+      ESCAPED_NEW=$(printf '%s' "$NEW_APP" | sed "s/'/'\\\\\\\\''/g")
+      ESCAPED_OLD=$(printf '%s' "$OLD_APP" | sed "s/'/'\\\\\\\\''/g")
+      SHELL_CMD="rm -rf '$ESCAPED_NEW' '$ESCAPED_OLD' && ditto '$ESCAPED_STAGED' '$ESCAPED_NEW' && ([ ! -e '$ESCAPED_APP' ] || mv '$ESCAPED_APP' '$ESCAPED_OLD') && mv '$ESCAPED_NEW' '$ESCAPED_APP' && rm -rf '$ESCAPED_OLD'"
+      osascript -e "do shell script \\"$(printf '%s' "$SHELL_CMD" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')\\" with administrator privileges"
+    fi
+
+    hdiutil detach "$MOUNT_DIR" -quiet >/dev/null 2>&1 || true
+    open -n "$APP_PATH"
+    """
+  }
+
+  static func launchInstaller(dmgURL: URL, appBundleURL: URL, currentPID: pid_t) throws {
+    guard !isSandboxed else {
+      throw UpdateError.installFailed(
+        L10n.trNonisolated(
+          "This build is sandboxed and cannot replace itself automatically. Use \"Open Release Page\" or install the DMG build from GitHub Releases."
+        )
+      )
+    }
+    guard dmgURL.isFileURL, appBundleURL.isFileURL else {
+      throw UpdateError.installFailed(
+        L10n.trNonisolated("Invalid installer file or application bundle path."))
+    }
+    if appBundleURL.path.hasPrefix("/Volumes/") {
+      throw UpdateError.installFailed(
+        L10n.trNonisolated(
+          "Move Timbre to your Applications folder first, then try updating again."))
     }
 
-    static func makeInstallScript() -> String {
-        """
-        #!/bin/sh
-        set -eu
-        exec >/tmp/timbre-update.log 2>&1
+    let scriptURL = FileManager.default.temporaryDirectory
+      .appendingPathComponent("timbre-updater-\(UUID().uuidString).sh")
+    try Data(makeInstallScript().utf8).write(to: scriptURL, options: .atomic)
+    try FileManager.default.setAttributes(
+      [.posixPermissions: NSNumber(value: 0o700)], ofItemAtPath: scriptURL.path)
 
-        DMG_PATH="$1"
-        APP_PATH="$2"
-        OLD_PID="$3"
+    var attr: posix_spawnattr_t?
+    posix_spawnattr_init(&attr)
+    defer { posix_spawnattr_destroy(&attr) }
+    posix_spawnattr_setflags(&attr, Int16(0x0400))
 
-        # Wait up to 30 seconds for the running Timbre process to exit cleanly.
-        i=0
-        while kill -0 "$OLD_PID" >/dev/null 2>&1; do
-          i=$((i + 1))
-          if [ "$i" -ge 150 ]; then
-            break
-          fi
-          sleep 0.2
-        done
+    let args = ["/bin/sh", scriptURL.path, dmgURL.path, appBundleURL.path, String(currentPID)]
+    var cArgs: [UnsafeMutablePointer<CChar>?] = args.compactMap { strdup($0) }
+    cArgs.append(nil)
+    defer { cArgs.forEach { if let p = $0 { free(p) } } }
 
-        MOUNT_DIR=$(mktemp -d /tmp/timbre-dmg.XXXXXX)
-        STAGE_DIR=$(mktemp -d /tmp/timbre-stage.XXXXXX)
-        cleanup() {
-          hdiutil detach "$MOUNT_DIR" -quiet -force >/dev/null 2>&1 || true
-          rmdir "$MOUNT_DIR" >/dev/null 2>&1 || true
-          rm -rf "$STAGE_DIR" >/dev/null 2>&1 || true
-          rm -f "$DMG_PATH" >/dev/null 2>&1 || true
-          rm -f "$0" >/dev/null 2>&1 || true
-        }
-        trap cleanup EXIT
+    let envPairs = ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
+    var cEnv: [UnsafeMutablePointer<CChar>?] = envPairs.compactMap { strdup($0) }
+    cEnv.append(nil)
+    defer { cEnv.forEach { if let p = $0 { free(p) } } }
 
-        hdiutil attach "$DMG_PATH" -nobrowse -readonly -mountpoint "$MOUNT_DIR"
-
-        SRC_APP="$MOUNT_DIR/Timbre.app"
-        if [ ! -d "$SRC_APP" ]; then
-          SRC_APP=$(find "$MOUNT_DIR" -maxdepth 2 -name "*.app" -type d | head -n 1 || true)
-        fi
-        if [ -z "$SRC_APP" ] || [ ! -d "$SRC_APP" ]; then
-          echo "No .app bundle found inside $DMG_PATH"
-          exit 1
-        fi
-
-        STAGED_APP="$STAGE_DIR/Timbre.app"
-        ditto "$SRC_APP" "$STAGED_APP"
-        xattr -dr com.apple.quarantine "$STAGED_APP" >/dev/null 2>&1 || true
-
-        APP_PARENT=$(dirname "$APP_PATH")
-        NEW_APP="${APP_PATH}.new.$$"
-        OLD_APP="${APP_PATH}.old.$$"
-
-        if [ -w "$APP_PARENT" ] && { [ ! -e "$APP_PATH" ] || [ -w "$APP_PATH" ]; }; then
-          rm -rf "$NEW_APP" "$OLD_APP"
-          ditto "$STAGED_APP" "$NEW_APP"
-          if [ -e "$APP_PATH" ]; then
-            mv "$APP_PATH" "$OLD_APP"
-          fi
-          if ! mv "$NEW_APP" "$APP_PATH"; then
-            if [ -e "$OLD_APP" ] && [ ! -e "$APP_PATH" ]; then
-              mv "$OLD_APP" "$APP_PATH" || true
-            fi
-            exit 1
-          fi
-          rm -rf "$OLD_APP" >/dev/null 2>&1 || true
-        else
-          ESCAPED_STAGED=$(printf '%s' "$STAGED_APP" | sed "s/'/'\\\\\\\\''/g")
-          ESCAPED_APP=$(printf '%s' "$APP_PATH" | sed "s/'/'\\\\\\\\''/g")
-          ESCAPED_NEW=$(printf '%s' "$NEW_APP" | sed "s/'/'\\\\\\\\''/g")
-          ESCAPED_OLD=$(printf '%s' "$OLD_APP" | sed "s/'/'\\\\\\\\''/g")
-          SHELL_CMD="rm -rf '$ESCAPED_NEW' '$ESCAPED_OLD' && ditto '$ESCAPED_STAGED' '$ESCAPED_NEW' && ([ ! -e '$ESCAPED_APP' ] || mv '$ESCAPED_APP' '$ESCAPED_OLD') && mv '$ESCAPED_NEW' '$ESCAPED_APP' && rm -rf '$ESCAPED_OLD'"
-          osascript -e "do shell script \\"$(printf '%s' "$SHELL_CMD" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')\\" with administrator privileges"
-        fi
-
-        hdiutil detach "$MOUNT_DIR" -quiet >/dev/null 2>&1 || true
-        open -n "$APP_PATH"
-        """
+    var childPID: pid_t = 0
+    let status = posix_spawn(&childPID, "/bin/sh", nil, &attr, cArgs, cEnv)
+    guard status == 0 else {
+      try? FileManager.default.removeItem(at: scriptURL)
+      throw UpdateError.installFailed(
+        L10n.trNonisolated("Failed to launch updater helper (errno %@).", String(status)))
     }
-
-    static func launchInstaller(dmgURL: URL, appBundleURL: URL, currentPID: pid_t) throws {
-        guard !isSandboxed else {
-            throw UpdateError.installFailed(
-                L10n.trNonisolated("This build is sandboxed and cannot replace itself automatically. Use \"Open Release Page\" or install the DMG build from GitHub Releases.")
-            )
-        }
-        guard dmgURL.isFileURL, appBundleURL.isFileURL else {
-            throw UpdateError.installFailed(L10n.trNonisolated("Invalid installer file or application bundle path."))
-        }
-        if appBundleURL.path.hasPrefix("/Volumes/") {
-            throw UpdateError.installFailed(L10n.trNonisolated("Move Timbre to your Applications folder first, then try updating again."))
-        }
-
-        let scriptURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("timbre-updater-\(UUID().uuidString).sh")
-        try Data(makeInstallScript().utf8).write(to: scriptURL, options: .atomic)
-        try FileManager.default.setAttributes([.posixPermissions: NSNumber(value: 0o700)], ofItemAtPath: scriptURL.path)
-
-        var attr: posix_spawnattr_t?
-        posix_spawnattr_init(&attr)
-        defer { posix_spawnattr_destroy(&attr) }
-        // POSIX_SPAWN_SETSID (0x0400) detaches the updater into its own session so it survives app exit.
-        posix_spawnattr_setflags(&attr, Int16(0x0400))
-
-        let args = ["/bin/sh", scriptURL.path, dmgURL.path, appBundleURL.path, String(currentPID)]
-        var cArgs: [UnsafeMutablePointer<CChar>?] = args.compactMap { strdup($0) }
-        cArgs.append(nil)
-        defer { cArgs.forEach { if let p = $0 { free(p) } } }
-
-        let envPairs = ProcessInfo.processInfo.environment.map { "\($0.key)=\($0.value)" }
-        var cEnv: [UnsafeMutablePointer<CChar>?] = envPairs.compactMap { strdup($0) }
-        cEnv.append(nil)
-        defer { cEnv.forEach { if let p = $0 { free(p) } } }
-
-        var childPID: pid_t = 0
-        let status = posix_spawn(&childPID, "/bin/sh", nil, &attr, cArgs, cEnv)
-        guard status == 0 else {
-            try? FileManager.default.removeItem(at: scriptURL)
-            throw UpdateError.installFailed(L10n.trNonisolated("Failed to launch updater helper (errno %@).", String(status)))
-        }
-    }
+  }
 }
 
 enum SHA256SumsParser {
-    /// Parses `<sha256>  <filename>` lines from a `SHA256SUMS.txt` file into `[filename: lowercaseHex]`.
-    static func parse(_ text: String) -> [String: String] {
-        var result: [String: String] = [:]
-        for rawLine in text.split(whereSeparator: \.isNewline) {
-            let line = rawLine.trimmingCharacters(in: .whitespaces)
-            guard !line.isEmpty, !line.hasPrefix("#") else { continue }
-            guard let splitIndex = line.firstIndex(where: { $0 == " " || $0 == "\t" }) else { continue }
+  static func parse(_ text: String) -> [String: String] {
+    var result: [String: String] = [:]
+    for rawLine in text.split(whereSeparator: \.isNewline) {
+      let line = rawLine.trimmingCharacters(in: .whitespaces)
+      guard !line.isEmpty, !line.hasPrefix("#") else { continue }
+      guard let splitIndex = line.firstIndex(where: { $0 == " " || $0 == "\t" }) else { continue }
 
-            let hashPart = String(line[..<splitIndex]).lowercased()
-            guard hashPart.count == 64,
-                  hashPart.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) else {
-                continue
-            }
+      let hashPart = String(line[..<splitIndex]).lowercased()
+      guard hashPart.count == 64,
+        hashPart.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) })
+      else {
+        continue
+      }
 
-            var namePart = line[splitIndex...].trimmingCharacters(in: .whitespaces)
-            if namePart.hasPrefix("*") {
-                namePart.removeFirst()
-            }
-            if namePart.hasPrefix("./") {
-                namePart.removeFirst(2)
-            }
-            guard !namePart.isEmpty else { continue }
-            result[namePart] = hashPart
-        }
-        return result
+      var namePart = line[splitIndex...].trimmingCharacters(in: .whitespaces)
+      if namePart.hasPrefix("*") {
+        namePart.removeFirst()
+      }
+      if namePart.hasPrefix("./") {
+        namePart.removeFirst(2)
+      }
+      guard !namePart.isEmpty else { continue }
+      result[namePart] = hashPart
     }
+    return result
+  }
 
-    static func checksum(for filename: String, in text: String) -> String? {
-        let map = parse(text)
-        if let exact = map[filename] { return exact }
-        let targetBase = (filename as NSString).lastPathComponent
-        return map.first { ($0.key as NSString).lastPathComponent == targetBase }?.value
-    }
+  static func checksum(for filename: String, in text: String) -> String? {
+    let map = parse(text)
+    if let exact = map[filename] { return exact }
+    let targetBase = (filename as NSString).lastPathComponent
+    return map.first { ($0.key as NSString).lastPathComponent == targetBase }?.value
+  }
 
-    static func sha256Hex(of data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
-    }
+  static func sha256Hex(of data: Data) -> String {
+    SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+  }
 
-    static func sha256Hex(ofFile url: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: url)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while true {
-            let chunk = try handle.read(upToCount: 1_048_576) ?? Data()
-            if chunk.isEmpty { break }
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+  static func sha256Hex(ofFile url: URL) throws -> String {
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    var hasher = SHA256()
+    while true {
+      let chunk = try handle.read(upToCount: 1_048_576) ?? Data()
+      if chunk.isEmpty { break }
+      hasher.update(data: chunk)
     }
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+  }
 }
 
-/// Fetches and parses the latest release metadata from GitHub Releases.
 struct UpdateChecker: Sendable {
-    nonisolated static let defaultEndpoint = URL(string: "https://api.github.com/repos/akkva/Timbre/releases/latest")!
-    typealias DataLoader = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+  nonisolated static let defaultEndpoint = URL(
+    string: "https://api.github.com/repos/akkva/Timbre/releases/latest")!
+  typealias DataLoader = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
-    private struct GitHubReleaseDTO: Decodable {
-        let tagName: String
-        let name: String?
-        let body: String?
-        let draft: Bool
-        let prerelease: Bool
-        let htmlURL: URL
-        let publishedAt: String?
-        let assets: [ReleaseAsset]
+  private struct GitHubReleaseDTO: Decodable {
+    let tagName: String
+    let name: String?
+    let body: String?
+    let draft: Bool
+    let prerelease: Bool
+    let htmlURL: URL
+    let publishedAt: String?
+    let assets: [ReleaseAsset]
 
-        enum CodingKeys: String, CodingKey {
-            case tagName = "tag_name"
-            case name
-            case body
-            case draft
-            case prerelease
-            case htmlURL = "html_url"
-            case publishedAt = "published_at"
-            case assets
-        }
+    enum CodingKeys: String, CodingKey {
+      case tagName = "tag_name"
+      case name
+      case body
+      case draft
+      case prerelease
+      case htmlURL = "html_url"
+      case publishedAt = "published_at"
+      case assets
+    }
+  }
+
+  private let endpoint: URL
+  private let loadData: DataLoader
+
+  init(endpoint: URL = UpdateChecker.defaultEndpoint, session: URLSession = .shared) {
+    self.endpoint = endpoint
+    self.loadData = { request in
+      try await session.data(for: request)
+    }
+  }
+
+  init(endpoint: URL = UpdateChecker.defaultEndpoint, loadData: @escaping DataLoader) {
+    self.endpoint = endpoint
+    self.loadData = loadData
+  }
+
+  func fetchLatestRelease() async throws -> ReleaseInfo? {
+    var request = URLRequest(url: endpoint)
+    request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+    request.setValue("Timbre", forHTTPHeaderField: "User-Agent")
+    request.timeoutInterval = 20
+
+    let (data, response) = try await loadData(request)
+    guard let http = response as? HTTPURLResponse else {
+      throw UpdateError.invalidResponse
+    }
+    guard (200...299).contains(http.statusCode) else {
+      throw UpdateError.httpStatus(http.statusCode)
+    }
+    return try Self.parseRelease(from: data)
+  }
+
+  static func parseRelease(from data: Data) throws -> ReleaseInfo? {
+    let dto = try JSONDecoder().decode(GitHubReleaseDTO.self, from: data)
+    if dto.draft || dto.prerelease {
+      return nil
+    }
+    guard let version = AppVersion(dto.tagName) else {
+      throw UpdateError.invalidReleaseTag(dto.tagName)
     }
 
-    private let endpoint: URL
-    private let loadData: DataLoader
-
-    init(endpoint: URL = UpdateChecker.defaultEndpoint, session: URLSession = .shared) {
-        self.endpoint = endpoint
-        self.loadData = { request in
-            try await session.data(for: request)
-        }
+    let dmgAsset = selectMacOSAsset(from: dto.assets)
+    let sha256Asset = dto.assets.first {
+      $0.name.caseInsensitiveCompare("SHA256SUMS.txt") == .orderedSame
     }
 
-    init(endpoint: URL = UpdateChecker.defaultEndpoint, loadData: @escaping DataLoader) {
-        self.endpoint = endpoint
-        self.loadData = loadData
+    let publishedDate: Date?
+    if let publishedAt = dto.publishedAt {
+      publishedDate = ISO8601DateFormatter().date(from: publishedAt)
+    } else {
+      publishedDate = nil
     }
 
-    func fetchLatestRelease() async throws -> ReleaseInfo? {
-        var request = URLRequest(url: endpoint)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("Timbre", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 20
+    let title = (dto.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return ReleaseInfo(
+      version: version,
+      tagName: dto.tagName,
+      name: title.isEmpty ? dto.tagName : title,
+      body: dto.body ?? "",
+      htmlURL: dto.htmlURL,
+      publishedAt: publishedDate,
+      dmgAsset: dmgAsset,
+      sha256Asset: sha256Asset
+    )
+  }
 
-        let (data, response) = try await loadData(request)
-        guard let http = response as? HTTPURLResponse else {
-            throw UpdateError.invalidResponse
-        }
-        guard (200...299).contains(http.statusCode) else {
-            throw UpdateError.httpStatus(http.statusCode)
-        }
-        return try Self.parseRelease(from: data)
+  static func selectMacOSAsset(from assets: [ReleaseAsset]) -> ReleaseAsset? {
+    let dmgAssets = assets.filter { $0.name.lowercased().hasSuffix(".dmg") }
+    let preferred = dmgAssets.first { asset in
+      let lower = asset.name.lowercased()
+      return lower.hasPrefix("timbre-") && lower.hasSuffix("-macos.dmg")
     }
-
-    static func parseRelease(from data: Data) throws -> ReleaseInfo? {
-        let dto = try JSONDecoder().decode(GitHubReleaseDTO.self, from: data)
-        if dto.draft || dto.prerelease {
-            return nil
-        }
-        guard let version = AppVersion(dto.tagName) else {
-            throw UpdateError.invalidReleaseTag(dto.tagName)
-        }
-
-        let dmgAsset = selectMacOSAsset(from: dto.assets)
-        let sha256Asset = dto.assets.first {
-            $0.name.caseInsensitiveCompare("SHA256SUMS.txt") == .orderedSame
-        }
-
-        let publishedDate: Date?
-        if let publishedAt = dto.publishedAt {
-            publishedDate = ISO8601DateFormatter().date(from: publishedAt)
-        } else {
-            publishedDate = nil
-        }
-
-        let title = (dto.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return ReleaseInfo(
-            version: version,
-            tagName: dto.tagName,
-            name: title.isEmpty ? dto.tagName : title,
-            body: dto.body ?? "",
-            htmlURL: dto.htmlURL,
-            publishedAt: publishedDate,
-            dmgAsset: dmgAsset,
-            sha256Asset: sha256Asset
-        )
-    }
-
-    static func selectMacOSAsset(from assets: [ReleaseAsset]) -> ReleaseAsset? {
-        let dmgAssets = assets.filter { $0.name.lowercased().hasSuffix(".dmg") }
-        let preferred = dmgAssets.first { asset in
-            let lower = asset.name.lowercased()
-            return lower.hasPrefix("timbre-") && lower.hasSuffix("-macos.dmg")
-        }
-        return preferred ?? dmgAssets.first
-    }
+    return preferred ?? dmgAssets.first
+  }
 }
 
 @MainActor
 @Observable
 final class UpdateManager {
-    enum State: Equatable {
-        case idle
-        case checking
-        case upToDate
-        case available(ReleaseInfo)
-        case downloading(ReleaseInfo, progress: Double)
-        case readyToInstall(ReleaseInfo, fileURL: URL)
-        case installing(ReleaseInfo)
-        case error(String)
+  enum State: Equatable {
+    case idle
+    case checking
+    case upToDate
+    case available(ReleaseInfo)
+    case downloading(ReleaseInfo, progress: Double)
+    case readyToInstall(ReleaseInfo, fileURL: URL)
+    case installing(ReleaseInfo)
+    case error(String)
+  }
+
+  typealias FileDownloader =
+    @Sendable (URL, URL, @escaping @Sendable (Double) async -> Void) async throws -> Void
+  typealias DataFetcher = @Sendable (URL) async throws -> Data
+  typealias URLOpener = @MainActor @Sendable (URL) async -> Bool
+  typealias UpdateInstaller = @MainActor @Sendable (URL) async throws -> Void
+
+  nonisolated static let skippedVersionKey = "skippedUpdateVersion"
+
+  private(set) var state: State = .idle
+  private(set) var lastCheckedRelease: ReleaseInfo?
+  var isSheetPresented = false
+
+  let currentVersion: AppVersion
+  private let checker: UpdateChecker
+  private let defaults: UserDefaults
+  private let cacheDirectory: URL
+  private let downloadFile: FileDownloader
+  private let fetchData: DataFetcher
+  private let openURL: URLOpener
+  private let installUpdate: UpdateInstaller?
+
+  nonisolated init(
+    checker: UpdateChecker = UpdateChecker(),
+    defaults: UserDefaults = .standard,
+    currentVersion: AppVersion = .current,
+    cacheDirectory: URL? = nil,
+    downloadFile: FileDownloader? = nil,
+    fetchData: DataFetcher? = nil,
+    openURL: URLOpener? = nil,
+    installUpdate: UpdateInstaller? = nil
+  ) {
+    self.checker = checker
+    self.defaults = defaults
+    self.currentVersion = currentVersion
+    self.cacheDirectory =
+      cacheDirectory
+      ?? FileManager.default
+      .urls(for: .cachesDirectory, in: .userDomainMask)[0]
+      .appendingPathComponent("Updates", isDirectory: true)
+    self.downloadFile = downloadFile ?? Self.defaultDownloadFile
+    self.fetchData = fetchData ?? Self.defaultFetchData
+    self.openURL =
+      openURL ?? { url in
+        await MainActor.run {
+          NSWorkspace.shared.open(url)
+        }
+      }
+    self.installUpdate =
+      installUpdate ?? { dmgURL in
+        try MacSelfUpdater.launchInstaller(
+          dmgURL: dmgURL,
+          appBundleURL: Bundle.main.bundleURL,
+          currentPID: ProcessInfo.processInfo.processIdentifier
+        )
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+          Darwin.exit(0)
+        }
+      }
+  }
+
+  var skippedUpdateVersion: String? {
+    defaults.string(forKey: Self.skippedVersionKey)
+  }
+
+  var hasAvailableUpdate: Bool {
+    switch state {
+    case .available, .downloading, .readyToInstall, .installing:
+      return true
+    case .idle, .checking, .upToDate, .error:
+      return false
+    }
+  }
+
+  var activeRelease: ReleaseInfo? {
+    switch state {
+    case .available(let info), .downloading(let info, _), .readyToInstall(let info, _),
+      .installing(let info):
+      return info
+    case .idle, .checking, .upToDate, .error:
+      return lastCheckedRelease
+    }
+  }
+
+  func presentManualCheck() {
+    isSheetPresented = true
+    switch state {
+    case .available, .downloading, .readyToInstall, .installing:
+      break
+    default:
+      Task { await checkForUpdates(manual: true) }
+    }
+  }
+
+  func checkForUpdates(manual: Bool) async {
+    switch state {
+    case .checking, .downloading, .installing:
+      return
+    default:
+      break
     }
 
-    typealias FileDownloader = @Sendable (URL, URL, @escaping @Sendable (Double) async -> Void) async throws -> Void
-    typealias DataFetcher = @Sendable (URL) async throws -> Data
-    typealias URLOpener = @MainActor @Sendable (URL) async -> Bool
-    typealias UpdateInstaller = @MainActor @Sendable (URL) async throws -> Void
+    state = .checking
+    do {
+      guard let release = try await checker.fetchLatestRelease() else {
+        state = manual ? .upToDate : .idle
+        return
+      }
+      lastCheckedRelease = release
 
-    nonisolated static let skippedVersionKey = "skippedUpdateVersion"
+      guard release.version > currentVersion else {
+        state = manual ? .upToDate : .idle
+        return
+      }
 
-    private(set) var state: State = .idle
-    private(set) var lastCheckedRelease: ReleaseInfo?
-    var isSheetPresented = false
-
-    let currentVersion: AppVersion
-    private let checker: UpdateChecker
-    private let defaults: UserDefaults
-    private let cacheDirectory: URL
-    private let downloadFile: FileDownloader
-    private let fetchData: DataFetcher
-    private let openURL: URLOpener
-    private let installUpdate: UpdateInstaller?
-
-    nonisolated init(
-        checker: UpdateChecker = UpdateChecker(),
-        defaults: UserDefaults = .standard,
-        currentVersion: AppVersion = .current,
-        cacheDirectory: URL? = nil,
-        downloadFile: FileDownloader? = nil,
-        fetchData: DataFetcher? = nil,
-        openURL: URLOpener? = nil,
-        installUpdate: UpdateInstaller? = nil
-    ) {
-        self.checker = checker
-        self.defaults = defaults
-        self.currentVersion = currentVersion
-        self.cacheDirectory = cacheDirectory ?? FileManager.default
-            .urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Updates", isDirectory: true)
-        self.downloadFile = downloadFile ?? Self.defaultDownloadFile
-        self.fetchData = fetchData ?? Self.defaultFetchData
-        self.openURL = openURL ?? { url in
-            await MainActor.run {
-                NSWorkspace.shared.open(url)
-            }
-        }
-        self.installUpdate = installUpdate ?? { dmgURL in
-            try MacSelfUpdater.launchInstaller(
-                dmgURL: dmgURL,
-                appBundleURL: Bundle.main.bundleURL,
-                currentPID: ProcessInfo.processInfo.processIdentifier
-            )
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-                Darwin.exit(0)
-            }
-        }
-    }
-
-    var skippedUpdateVersion: String? {
-        defaults.string(forKey: Self.skippedVersionKey)
-    }
-
-    var hasAvailableUpdate: Bool {
-        switch state {
-        case .available, .downloading, .readyToInstall, .installing:
-            return true
-        case .idle, .checking, .upToDate, .error:
-            return false
-        }
-    }
-
-    var activeRelease: ReleaseInfo? {
-        switch state {
-        case .available(let info), .downloading(let info, _), .readyToInstall(let info, _), .installing(let info):
-            return info
-        case .idle, .checking, .upToDate, .error:
-            return lastCheckedRelease
-        }
-    }
-
-    func presentManualCheck() {
-        isSheetPresented = true
-        switch state {
-        case .available, .downloading, .readyToInstall, .installing:
-            break
-        default:
-            Task { await checkForUpdates(manual: true) }
-        }
-    }
-
-    func checkForUpdates(manual: Bool) async {
-        switch state {
-        case .checking, .downloading, .installing:
-            return
-        default:
-            break
-        }
-
-        state = .checking
-        do {
-            guard let release = try await checker.fetchLatestRelease() else {
-                state = manual ? .upToDate : .idle
-                return
-            }
-            lastCheckedRelease = release
-
-            guard release.version > currentVersion else {
-                state = manual ? .upToDate : .idle
-                return
-            }
-
-            if !manual, isVersionSkipped(release.version) {
-                state = .idle
-                return
-            }
-
-            state = .available(release)
-        } catch {
-            state = manual ? .error(error.localizedDescription) : .idle
-        }
-    }
-
-    func skipVersion(_ version: AppVersion) {
-        defaults.set(version.description, forKey: Self.skippedVersionKey)
+      if !manual, isVersionSkipped(release.version) {
         state = .idle
+        return
+      }
+
+      state = .available(release)
+    } catch {
+      state = manual ? .error(error.localizedDescription) : .idle
+    }
+  }
+
+  func skipVersion(_ version: AppVersion) {
+    defaults.set(version.description, forKey: Self.skippedVersionKey)
+    state = .idle
+  }
+
+  func clearSkippedVersion() {
+    defaults.removeObject(forKey: Self.skippedVersionKey)
+  }
+
+  func downloadAndOpenUpdate() async {
+    if case .readyToInstall(let info, let existingURL) = state,
+      FileManager.default.fileExists(atPath: existingURL.path)
+    {
+      await performInstallOrOpen(info: info, dmgURL: existingURL)
+      return
     }
 
-    func clearSkippedVersion() {
-        defaults.removeObject(forKey: Self.skippedVersionKey)
+    let info: ReleaseInfo
+    switch state {
+    case .available(let release):
+      info = release
+    case .error:
+      guard let release = lastCheckedRelease, release.version > currentVersion else { return }
+      info = release
+    default:
+      return
     }
 
-    func downloadAndOpenUpdate() async {
-        if case .readyToInstall(let info, let existingURL) = state,
-           FileManager.default.fileExists(atPath: existingURL.path) {
-            await performInstallOrOpen(info: info, dmgURL: existingURL)
-            return
+    guard let dmgAsset = info.dmgAsset else {
+      state = .error(UpdateError.noDmgAsset(info.tagName).localizedDescription)
+      return
+    }
+
+    let destinationURL = cacheDirectory.appendingPathComponent(dmgAsset.name)
+    let tempURL = cacheDirectory.appendingPathComponent("\(dmgAsset.name).download")
+
+    state = .downloading(info, progress: 0)
+    do {
+      try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+      try? FileManager.default.removeItem(at: tempURL)
+
+      try await downloadFile(dmgAsset.browserDownloadURL, tempURL) { [weak self] progress in
+        await MainActor.run {
+          guard let self else { return }
+          if case .downloading(let current, _) = self.state, current == info {
+            self.state = .downloading(info, progress: min(max(progress, 0), 1))
+          }
         }
+      }
 
-        let info: ReleaseInfo
-        switch state {
-        case .available(let release):
-            info = release
-        case .error:
-            guard let release = lastCheckedRelease, release.version > currentVersion else { return }
-            info = release
-        default:
-            return
+      try? FileManager.default.removeItem(at: destinationURL)
+      try FileManager.default.moveItem(at: tempURL, to: destinationURL)
+
+      if let shaAsset = info.sha256Asset {
+        let sumData = try await fetchData(shaAsset.browserDownloadURL)
+        guard let sumText = String(data: sumData, encoding: .utf8) else {
+          try? FileManager.default.removeItem(at: destinationURL)
+          throw UpdateError.downloadFailed(
+            L10n.trNonisolated("Could not decode %@.", shaAsset.name))
         }
-
-        guard let dmgAsset = info.dmgAsset else {
-            state = .error(UpdateError.noDmgAsset(info.tagName).localizedDescription)
-            return
-        }
-
-        let destinationURL = cacheDirectory.appendingPathComponent(dmgAsset.name)
-        let tempURL = cacheDirectory.appendingPathComponent("\(dmgAsset.name).download")
-
-        state = .downloading(info, progress: 0)
-        do {
-            try FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: tempURL)
-
-            try await downloadFile(dmgAsset.browserDownloadURL, tempURL) { [weak self] progress in
-                await MainActor.run {
-                    guard let self else { return }
-                    if case .downloading(let current, _) = self.state, current == info {
-                        self.state = .downloading(info, progress: min(max(progress, 0), 1))
-                    }
-                }
-            }
-
+        if let expected = SHA256SumsParser.checksum(for: dmgAsset.name, in: sumText) {
+          let actual = try SHA256SumsParser.sha256Hex(ofFile: destinationURL)
+          guard actual.caseInsensitiveCompare(expected) == .orderedSame else {
             try? FileManager.default.removeItem(at: destinationURL)
-            try FileManager.default.moveItem(at: tempURL, to: destinationURL)
-
-            if let shaAsset = info.sha256Asset {
-                let sumData = try await fetchData(shaAsset.browserDownloadURL)
-                guard let sumText = String(data: sumData, encoding: .utf8) else {
-                    try? FileManager.default.removeItem(at: destinationURL)
-                    throw UpdateError.downloadFailed(L10n.trNonisolated("Could not decode %@.", shaAsset.name))
-                }
-                if let expected = SHA256SumsParser.checksum(for: dmgAsset.name, in: sumText) {
-                    let actual = try SHA256SumsParser.sha256Hex(ofFile: destinationURL)
-                    guard actual.caseInsensitiveCompare(expected) == .orderedSame else {
-                        try? FileManager.default.removeItem(at: destinationURL)
-                        throw UpdateError.checksumMismatch(expected: expected, actual: actual)
-                    }
-                }
-            }
-
-            await performInstallOrOpen(info: info, dmgURL: destinationURL)
-        } catch {
-            try? FileManager.default.removeItem(at: tempURL)
-            state = .error(error.localizedDescription)
+            throw UpdateError.checksumMismatch(expected: expected, actual: actual)
+          }
         }
+      }
+
+      await performInstallOrOpen(info: info, dmgURL: destinationURL)
+    } catch {
+      try? FileManager.default.removeItem(at: tempURL)
+      state = .error(error.localizedDescription)
+    }
+  }
+
+  private func performInstallOrOpen(info: ReleaseInfo, dmgURL: URL) async {
+    if let installUpdate {
+      state = .installing(info)
+      do {
+        try await installUpdate(dmgURL)
+      } catch {
+        state = .error(error.localizedDescription)
+      }
+      return
     }
 
-    private func performInstallOrOpen(info: ReleaseInfo, dmgURL: URL) async {
-        if let installUpdate {
-            state = .installing(info)
-            do {
-                try await installUpdate(dmgURL)
-            } catch {
-                state = .error(error.localizedDescription)
-            }
-            return
-        }
+    state = .readyToInstall(info, fileURL: dmgURL)
+    let opened = await openURL(dmgURL)
+    if !opened {
+      state = .error(
+        L10n.tr(
+          "Downloaded %@, but could not open it automatically. Use \"Open Release Page\" to install manually.",
+          dmgURL.lastPathComponent))
+    }
+  }
 
-        state = .readyToInstall(info, fileURL: dmgURL)
-        let opened = await openURL(dmgURL)
-        if !opened {
-            state = .error(L10n.tr("Downloaded %@, but could not open it automatically. Use \"Open Release Page\" to install manually.", dmgURL.lastPathComponent))
-        }
+  func openReleasePage() async {
+    let fallback = URL(string: "https://github.com/akkva/Timbre/releases")!
+    _ = await openURL(activeRelease?.htmlURL ?? fallback)
+  }
+
+  private func isVersionSkipped(_ version: AppVersion) -> Bool {
+    guard let stored = defaults.string(forKey: Self.skippedVersionKey) else { return false }
+    if let parsed = AppVersion(stored) {
+      return parsed == version
+    }
+    return stored == version.description
+  }
+
+  nonisolated private static let defaultFetchData: DataFetcher = { url in
+    var request = URLRequest(url: url)
+    request.setValue("Timbre", forHTTPHeaderField: "User-Agent")
+    request.timeoutInterval = 30
+    let (data, response) = try await URLSession.shared.data(for: request)
+    guard let http = response as? HTTPURLResponse else {
+      throw UpdateError.invalidResponse
+    }
+    guard (200...299).contains(http.statusCode) else {
+      throw UpdateError.httpStatus(http.statusCode)
+    }
+    return data
+  }
+
+  nonisolated private static let defaultDownloadFile: FileDownloader = {
+    url, destination, onProgress in
+    var request = URLRequest(url: url)
+    request.setValue("Timbre", forHTTPHeaderField: "User-Agent")
+    request.timeoutInterval = 120
+
+    let (bytes, response) = try await URLSession.shared.bytes(for: request)
+    guard let http = response as? HTTPURLResponse else {
+      throw UpdateError.invalidResponse
+    }
+    guard (200...299).contains(http.statusCode) else {
+      throw UpdateError.httpStatus(http.statusCode)
     }
 
-    func openReleasePage() async {
-        let fallback = URL(string: "https://github.com/akkva/Timbre/releases")!
-        _ = await openURL(activeRelease?.htmlURL ?? fallback)
+    FileManager.default.createFile(atPath: destination.path, contents: nil)
+    let handle = try FileHandle(forWritingTo: destination)
+    defer { try? handle.close() }
+
+    let expectedLength = response.expectedContentLength
+    var received: Int64 = 0
+    var buffer = Data()
+    buffer.reserveCapacity(65_536)
+    var lastReportedBytes: Int64 = 0
+
+    for try await byte in bytes {
+      buffer.append(byte)
+      if buffer.count >= 65_536 {
+        try handle.write(contentsOf: buffer)
+        received += Int64(buffer.count)
+        buffer.removeAll(keepingCapacity: true)
+        if expectedLength > 0, received - lastReportedBytes >= 262_144 {
+          lastReportedBytes = received
+          await onProgress(Double(received) / Double(expectedLength))
+        }
+      }
     }
-
-    private func isVersionSkipped(_ version: AppVersion) -> Bool {
-        guard let stored = defaults.string(forKey: Self.skippedVersionKey) else { return false }
-        if let parsed = AppVersion(stored) {
-            return parsed == version
-        }
-        return stored == version.description
+    if !buffer.isEmpty {
+      try handle.write(contentsOf: buffer)
+      received += Int64(buffer.count)
     }
-
-    nonisolated private static let defaultFetchData: DataFetcher = { url in
-        var request = URLRequest(url: url)
-        request.setValue("Timbre", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 30
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw UpdateError.invalidResponse
-        }
-        guard (200...299).contains(http.statusCode) else {
-            throw UpdateError.httpStatus(http.statusCode)
-        }
-        return data
-    }
-
-    nonisolated private static let defaultDownloadFile: FileDownloader = { url, destination, onProgress in
-        var request = URLRequest(url: url)
-        request.setValue("Timbre", forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 120
-
-        let (bytes, response) = try await URLSession.shared.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else {
-            throw UpdateError.invalidResponse
-        }
-        guard (200...299).contains(http.statusCode) else {
-            throw UpdateError.httpStatus(http.statusCode)
-        }
-
-        FileManager.default.createFile(atPath: destination.path, contents: nil)
-        let handle = try FileHandle(forWritingTo: destination)
-        defer { try? handle.close() }
-
-        let expectedLength = response.expectedContentLength
-        var received: Int64 = 0
-        var buffer = Data()
-        buffer.reserveCapacity(65_536)
-        var lastReportedBytes: Int64 = 0
-
-        for try await byte in bytes {
-            buffer.append(byte)
-            if buffer.count >= 65_536 {
-                try handle.write(contentsOf: buffer)
-                received += Int64(buffer.count)
-                buffer.removeAll(keepingCapacity: true)
-                if expectedLength > 0, received - lastReportedBytes >= 262_144 {
-                    lastReportedBytes = received
-                    await onProgress(Double(received) / Double(expectedLength))
-                }
-            }
-        }
-        if !buffer.isEmpty {
-            try handle.write(contentsOf: buffer)
-            received += Int64(buffer.count)
-        }
-        await onProgress(1.0)
-    }
+    await onProgress(1.0)
+  }
 }
 
 extension EnvironmentValues {
-    @MainActor @Entry var updateManager: UpdateManager = .init()
+  @MainActor @Entry var updateManager: UpdateManager = .init()
 }

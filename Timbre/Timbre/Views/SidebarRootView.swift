@@ -2,746 +2,776 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SidebarItem: Hashable {
-    case songs, albums, artists, playlists, favourites, playlist(UUID), queues, stats, settings
+  case songs, albums, artists, playlists, favourites
+  case playlist(UUID)
+  case queues, stats, settings
 }
 
 private struct SidebarInspectorInlineNavTitleModifier: ViewModifier {
-    func body(content: Content) -> some View {
-        content
-    }
+  func body(content: Content) -> some View {
+    content
+  }
 }
 
 private nonisolated struct DetailHorizontalBounds: Equatable, Sendable {
-    var leadingInset: CGFloat = 0
-    var trailingInset: CGFloat = 0
+  var leadingInset: CGFloat = 0
+  var trailingInset: CGFloat = 0
 }
 
-/// The main window on wide screens: sidebar, content, an optional queue or lyrics panel on the
-/// right, and a floating player pill along the bottom of the detail area.
 struct SidebarRootView: View {
-    static let sidebarMinWidth: CGFloat = 200
-    static let sidebarIdealWidth: CGFloat = 224
-    static let sidebarMaxWidth: CGFloat = 280
-    static let threeColumnMinWidth: CGFloat = 1020
-    static let floatingPlayerBottomClearance: CGFloat = 88
+  static let sidebarMinWidth: CGFloat = 200
+  static let sidebarIdealWidth: CGFloat = 224
+  static let sidebarMaxWidth: CGFloat = 280
+  static let threeColumnMinWidth: CGFloat = 1020
+  static let floatingPlayerBottomClearance: CGFloat = 88
 
-    static func shouldCollapseLeadingSidebar(
-        forWindowWidth width: CGFloat,
-        inspectorPresented: Bool
-    ) -> Bool {
-        inspectorPresented && width.isFinite && width > 0 && width < threeColumnMinWidth
-    }
+  static func shouldCollapseLeadingSidebar(
+    forWindowWidth width: CGFloat,
+    inspectorPresented: Bool
+  ) -> Bool {
+    inspectorPresented && width.isFinite && width > 0 && width < threeColumnMinWidth
+  }
 
-    let isPlayerTransitionActive: Bool
-    let openPlayer: () -> Void
-    @Environment(LibraryStore.self) private var library
-    @Environment(PlayerController.self) private var player
-    @Environment(QueueStore.self) private var queues
-    @Environment(PlayHistoryStore.self) private var history
-    @Environment(NewPlaylistPrompt.self) private var newPlaylist
-    @Environment(SongInfoPrompt.self) private var songInfo
-    @Environment(DeleteItemPrompt.self) private var deletePrompt: DeleteItemPrompt?
-    @Environment(\.appNavigation) private var navigation
-    @Environment(\.lyricsStore) private var lyricsStore
-    @Environment(\.languageManager) private var languageManager
-    @Environment(\.themeManager) private var themeManager
-    @Environment(\.toastManager) private var toastManager
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.updateManager) private var updateManager
-    @State private var columnVisibility: NavigationSplitViewVisibility
-    @State private var rootWidth: CGFloat
-    @State private var didAutoHideSidebarForInspector: Bool
-    @State private var isInspectorTransitionActive = false
-    @State private var lastValidSelection: SidebarItem = .songs
-    @State private var lastSidePanel: SidePanel = .queue
-    @State private var renamingPlaylist: Playlist?
-    @State private var isDropTargeted = false
-    @State private var detailBounds = DetailHorizontalBounds()
+  let isPlayerTransitionActive: Bool
+  let openPlayer: () -> Void
+  @Environment(LibraryStore.self) private var library
+  @Environment(PlayerController.self) private var player
+  @Environment(QueueStore.self) private var queues
+  @Environment(PlayHistoryStore.self) private var history
+  @Environment(NewPlaylistPrompt.self) private var newPlaylist
+  @Environment(SongInfoPrompt.self) private var songInfo
+  @Environment(DeleteItemPrompt.self) private var deletePrompt: DeleteItemPrompt?
+  @Environment(\.appNavigation) private var navigation
+  @Environment(\.lyricsStore) private var lyricsStore
+  @Environment(\.languageManager) private var languageManager
+  @Environment(\.themeManager) private var themeManager
+  @Environment(\.toastManager) private var toastManager
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.updateManager) private var updateManager
+  @State private var columnVisibility: NavigationSplitViewVisibility
+  @State private var rootWidth: CGFloat
+  @State private var didAutoHideSidebarForInspector: Bool
+  @State private var isInspectorTransitionActive = false
+  @State private var lastValidSelection: SidebarItem = .songs
+  @State private var lastSidePanel: SidePanel = .queue
+  @State private var renamingPlaylist: Playlist?
+  @State private var isDropTargeted = false
+  @State private var detailBounds = DetailHorizontalBounds()
 
-    init(
-        initialWindowWidth: CGFloat = 0,
-        initialInspectorPresented: Bool = false,
-        isPlayerTransitionActive: Bool = false,
-        openPlayer: @escaping () -> Void
-    ) {
-        let shouldCollapse = Self.shouldCollapseLeadingSidebar(
-            forWindowWidth: initialWindowWidth,
-            inspectorPresented: initialInspectorPresented
-        )
-        _columnVisibility = State(initialValue: shouldCollapse ? .detailOnly : .all)
-        _rootWidth = State(initialValue: initialWindowWidth)
-        _didAutoHideSidebarForInspector = State(initialValue: shouldCollapse)
-        self.isPlayerTransitionActive = isPlayerTransitionActive
-        self.openPlayer = openPlayer
-    }
+  init(
+    initialWindowWidth: CGFloat = 0,
+    initialInspectorPresented: Bool = false,
+    isPlayerTransitionActive: Bool = false,
+    openPlayer: @escaping () -> Void
+  ) {
+    let shouldCollapse = Self.shouldCollapseLeadingSidebar(
+      forWindowWidth: initialWindowWidth,
+      inspectorPresented: initialInspectorPresented
+    )
+    _columnVisibility = State(initialValue: shouldCollapse ? .detailOnly : .all)
+    _rootWidth = State(initialValue: initialWindowWidth)
+    _didAutoHideSidebarForInspector = State(initialValue: shouldCollapse)
+    self.isPlayerTransitionActive = isPlayerTransitionActive
+    self.openPlayer = openPlayer
+  }
 
-    private var activeSelection: SidebarItem {
-        let current = navigation.sidebarSelection ?? lastValidSelection
-        return current == .queues ? lastValidSelection : current
-    }
+  private var activeSelection: SidebarItem {
+    let current = navigation.sidebarSelection ?? lastValidSelection
+    return current == .queues ? lastValidSelection : current
+  }
 
-    private var isInspectorPresented: Bool {
-        navigation.sidePanel != nil
-    }
+  private var isInspectorPresented: Bool {
+    navigation.sidePanel != nil
+  }
 
-    var body: some View {
-        @Bindable var navigation = navigation
-        ZStack(alignment: .bottom) {
-            splitView
-                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                .onGeometryChange(for: CGFloat.self) { proxy in
-                    proxy.size.width
-                } action: { newWidth in
-                    guard !isPlayerTransitionActive else { return }
-                    guard abs(newWidth - rootWidth) > 1.5 || rootWidth == 0 else { return }
-                    rootWidth = newWidth
-                    syncSidebarVisibilityForInspector(
-                        inspectorPresented: isInspectorPresented,
-                        windowWidth: newWidth
-                    )
-                }
-
-            PlayerBar(
-                sidePanel: $navigation.sidePanel,
-                onOpen: openPlayer
-            )
-            .padding(.leading, max(0, detailBounds.leadingInset))
-            .padding(.trailing, max(0, detailBounds.trailingInset))
-            .compositingGroup()
-            .zIndex(20)
-        }
+  var body: some View {
+    @Bindable var navigation = navigation
+    ZStack(alignment: .bottom) {
+      splitView
         .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-        .overlay {
-            if isDropTargeted {
-                dropOverlayBanner
-            }
+        .onGeometryChange(for: CGFloat.self) { proxy in
+          proxy.size.width
+        } action: { newWidth in
+          guard !isPlayerTransitionActive else { return }
+          guard abs(newWidth - rootWidth) > 1.5 || rootWidth == 0 else { return }
+          rootWidth = newWidth
+          syncSidebarVisibilityForInspector(
+            inspectorPresented: isInspectorPresented,
+            windowWidth: newWidth
+          )
         }
-        .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
-            handleDroppedProviders(providers)
-        }
-        .onAppear {
-            if let selection = navigation.sidebarSelection, selection != .queues {
-                lastValidSelection = selection
-            } else {
-                lastValidSelection = .songs
-                if navigation.sidebarSelection == .queues {
-                    navigation.selectSidebar(.songs)
-                }
-            }
-            if let sidePanel = navigation.sidePanel {
-                lastSidePanel = sidePanel
-            }
-            syncSidebarVisibilityForInspector(
-                inspectorPresented: isInspectorPresented,
-                windowWidth: rootWidth
-            )
-        }
-        .onChange(of: navigation.sidePanel) { _, newValue in
-            if let newValue {
-                lastSidePanel = newValue
-            }
-            syncSidebarVisibilityForInspector(
-                inspectorPresented: newValue != nil,
-                windowWidth: rootWidth
-            )
-        }
-        .onChange(of: navigation.sidebarSelection) { oldValue, newValue in
-            guard let newValue, newValue != .queues else {
-                navigation.sidebarSelection = lastValidSelection
-                return
-            }
-            lastValidSelection = newValue
-            if oldValue != newValue {
-                if oldValue == .songs && navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    navigation.isSearchPresented = false
-                }
-            }
-        }
-        .onChange(of: library.playlists.map(\.id)) { _, ids in
-            if case .playlist(let id) = activeSelection, !ids.contains(id) {
-                navigation.selectSidebar(.playlists)
-            }
-        }
-    }
 
-    private func syncSidebarVisibilityForInspector(
-        inspectorPresented: Bool,
-        windowWidth: CGFloat
+      PlayerBar(
+        sidePanel: $navigation.sidePanel,
+        onOpen: openPlayer
+      )
+      .padding(.leading, max(0, detailBounds.leadingInset))
+      .padding(.trailing, max(0, detailBounds.trailingInset))
+      .compositingGroup()
+      .zIndex(20)
+    }
+    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+    .overlay {
+      if isDropTargeted {
+        dropOverlayBanner
+      }
+    }
+    .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
+      handleDroppedProviders(providers)
+    }
+    .onAppear {
+      if let selection = navigation.sidebarSelection, selection != .queues {
+        lastValidSelection = selection
+      } else {
+        lastValidSelection = .songs
+        if navigation.sidebarSelection == .queues {
+          navigation.selectSidebar(.songs)
+        }
+      }
+      if let sidePanel = navigation.sidePanel {
+        lastSidePanel = sidePanel
+      }
+      syncSidebarVisibilityForInspector(
+        inspectorPresented: isInspectorPresented,
+        windowWidth: rootWidth
+      )
+    }
+    .onChange(of: navigation.sidePanel) { _, newValue in
+      if let newValue {
+        lastSidePanel = newValue
+      }
+      syncSidebarVisibilityForInspector(
+        inspectorPresented: newValue != nil,
+        windowWidth: rootWidth
+      )
+    }
+    .onChange(of: navigation.sidebarSelection) { oldValue, newValue in
+      guard let newValue, newValue != .queues else {
+        navigation.sidebarSelection = lastValidSelection
+        return
+      }
+      lastValidSelection = newValue
+      if oldValue != newValue {
+        if oldValue == .songs
+          && navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+          navigation.isSearchPresented = false
+        }
+      }
+    }
+    .onChange(of: library.playlists.map(\.id)) { _, ids in
+      if case .playlist(let id) = activeSelection, !ids.contains(id) {
+        navigation.selectSidebar(.playlists)
+      }
+    }
+  }
+
+  private func syncSidebarVisibilityForInspector(
+    inspectorPresented: Bool,
+    windowWidth: CGFloat
+  ) {
+    if Self.shouldCollapseLeadingSidebar(
+      forWindowWidth: windowWidth,
+      inspectorPresented: inspectorPresented
     ) {
-        if Self.shouldCollapseLeadingSidebar(
-            forWindowWidth: windowWidth,
-            inspectorPresented: inspectorPresented
+      if columnVisibility != .detailOnly {
+        didAutoHideSidebarForInspector = true
+        withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
+          columnVisibility = .detailOnly
+        }
+      }
+    } else if didAutoHideSidebarForInspector {
+      didAutoHideSidebarForInspector = false
+      if columnVisibility == .detailOnly {
+        withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
+          columnVisibility = .all
+        }
+      }
+    }
+  }
+
+  private func setSidePanel(_ newValue: SidePanel?) {
+    isInspectorTransitionActive = true
+    if reduceMotion {
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) {
+        navigation.sidePanel = newValue
+      }
+    } else {
+      withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
+        navigation.sidePanel = newValue
+      }
+    }
+    DispatchQueue.main.async {
+      isInspectorTransitionActive = false
+    }
+  }
+
+  private func handleSelection(_ item: SidebarItem) {
+    guard item != .queues else {
+      setSidePanel(.queue)
+      return
+    }
+    lastValidSelection = item
+    if activeSelection == item {
+      if !navigation.sidebarDetailPath.isEmpty {
+        navigation.sidebarDetailPath = NavigationPath()
+      }
+      return
+    }
+    if activeSelection == .songs
+      && navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    {
+      navigation.isSearchPresented = false
+    }
+    navigation.selectSidebar(item)
+  }
+
+  private var splitView: some View {
+    @Bindable var navigation = navigation
+    return NavigationSplitView(columnVisibility: $columnVisibility) {
+      sidebar
+        .modifier(SidebarPaneModifier(themeManager: themeManager))
+        .animation(TimbreMotion.panelToggle(reduceMotion: reduceMotion), value: columnVisibility)
+    } detail: {
+      NavigationStack(path: $navigation.sidebarDetailPath) {
+        detail
+          .background { ThemeBackdropView(role: .mainContent) }
+      }
+      .onGeometryChange(for: DetailHorizontalBounds.self) { proxy in
+        let frame = proxy.frame(in: .named("SidebarRootSpace"))
+        let totalWidth = max(rootWidth, frame.maxX)
+        let leading = max(0, frame.minX)
+        let trailing = totalWidth > 0 ? max(0, totalWidth - frame.maxX) : 0
+        return DetailHorizontalBounds(leadingInset: leading, trailingInset: trailing)
+      } action: { newBounds in
+        detailBounds = newBounds
+      }
+      .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .coordinateSpace(name: "SidebarRootSpace")
+    .navigationSplitViewStyle(.balanced)
+    .inspector(
+      isPresented: Binding(
+        get: { isInspectorPresented },
+        set: { show in
+          if !show { setSidePanel(nil) }
+        })
+    ) {
+      if isInspectorPresented {
+        inspectorContent
+          .transaction { transaction in
+            if !isInspectorTransitionActive {
+              transaction.animation = nil
+            }
+          }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private var inspectorContent: some View {
+    let base =
+      panel
+      .inspectorColumnWidth(min: 280, ideal: 320, max: 340)
+      .environment(library)
+      .environment(player)
+      .environment(queues)
+      .environment(history)
+      .environment(newPlaylist)
+      .environment(songInfo)
+      .environment(\.appNavigation, navigation)
+      .environment(\.lyricsStore, lyricsStore)
+      .environment(\.languageManager, languageManager)
+      .environment(\.locale, languageManager.effectiveLocale)
+      .applyTheme(themeManager)
+      .modifier(SidebarPaneModifier(themeManager: themeManager))
+    if let deletePrompt {
+      base.environment(deletePrompt)
+    } else {
+      base
+    }
+  }
+
+  private var sidebar: some View {
+    ScrollView {
+      LazyVStack(alignment: .leading, spacing: 2) {
+        sidebarRow(.stats, L10n.tr("Stats"), "chart.bar")
+        SidebarRowButton(
+          title: L10n.tr("Settings"),
+          icon: "gearshape",
+          isSelected: activeSelection == .settings
         ) {
-            if columnVisibility != .detailOnly {
-                didAutoHideSidebarForInspector = true
-                withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
-                    columnVisibility = .detailOnly
-                }
-            }
-        } else if didAutoHideSidebarForInspector {
-            didAutoHideSidebarForInspector = false
-            if columnVisibility == .detailOnly {
-                withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
-                    columnVisibility = .all
-                }
-            }
+          handleSelection(.settings)
         }
-    }
+        sidebarSectionHeader(L10n.tr("Library"))
+        sidebarRow(.songs, L10n.tr("Songs"), "music.note")
+        sidebarRow(.albums, L10n.tr("Albums"), "square.stack")
+        sidebarRow(.artists, L10n.tr("Artists"), "music.mic")
 
-    private func setSidePanel(_ newValue: SidePanel?) {
-        isInspectorTransitionActive = true
-        if reduceMotion {
-            var transaction = Transaction()
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                navigation.sidePanel = newValue
-            }
-        } else {
-            withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
-                navigation.sidePanel = newValue
-            }
-        }
-        DispatchQueue.main.async {
-            isInspectorTransitionActive = false
-        }
-    }
-
-    private func handleSelection(_ item: SidebarItem) {
-        guard item != .queues else {
-            setSidePanel(.queue)
-            return
-        }
-        lastValidSelection = item
-        if activeSelection == item {
-            if !navigation.sidebarDetailPath.isEmpty {
-                navigation.sidebarDetailPath = NavigationPath()
-            }
-            return
-        }
-        if activeSelection == .songs && navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            navigation.isSearchPresented = false
-        }
-        navigation.selectSidebar(item)
-    }
-
-    private var splitView: some View {
-        @Bindable var navigation = navigation
-        return NavigationSplitView(columnVisibility: $columnVisibility) {
-            sidebar
-                .modifier(SidebarPaneModifier(themeManager: themeManager))
-                .animation(TimbreMotion.panelToggle(reduceMotion: reduceMotion), value: columnVisibility)
-        } detail: {
-            NavigationStack(path: $navigation.sidebarDetailPath) {
-                detail
-                    .background { ThemeBackdropView(role: .mainContent) }
-            }
-            .onGeometryChange(for: DetailHorizontalBounds.self) { proxy in
-                let frame = proxy.frame(in: .named("SidebarRootSpace"))
-                let totalWidth = max(rootWidth, frame.maxX)
-                let leading = max(0, frame.minX)
-                let trailing = totalWidth > 0 ? max(0, totalWidth - frame.maxX) : 0
-                return DetailHorizontalBounds(leadingInset: leading, trailingInset: trailing)
-            } action: { newBounds in
-                detailBounds = newBounds
-            }
-            .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .coordinateSpace(name: "SidebarRootSpace")
-        .navigationSplitViewStyle(.balanced)
-        .inspector(isPresented: Binding(get: { isInspectorPresented }, set: { show in
-            if !show { setSidePanel(nil) }
-        })) {
-            if isInspectorPresented {
-                inspectorContent
-                    .transaction { transaction in
-                        if !isInspectorTransitionActive {
-                            transaction.animation = nil
-                        }
-                    }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var inspectorContent: some View {
-        let base = panel
-            .inspectorColumnWidth(min: 280, ideal: 320, max: 340)
-            .environment(library)
-            .environment(player)
-            .environment(queues)
-            .environment(history)
-            .environment(newPlaylist)
-            .environment(songInfo)
-            .environment(\.appNavigation, navigation)
-            .environment(\.lyricsStore, lyricsStore)
-            .environment(\.languageManager, languageManager)
-            .environment(\.locale, languageManager.effectiveLocale)
-            .applyTheme(themeManager)
-            .modifier(SidebarPaneModifier(themeManager: themeManager))
-        if let deletePrompt {
-            base.environment(deletePrompt)
-        } else {
-            base
-        }
-    }
-
-    private var sidebar: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
-                sidebarRow(.stats, L10n.tr("Stats"), "chart.bar")
-                SidebarRowButton(
-                    title: L10n.tr("Settings"),
-                    icon: "gearshape",
-                    isSelected: activeSelection == .settings
-                ) {
-                    handleSelection(.settings)
-                }
-                sidebarSectionHeader(L10n.tr("Library"))
-                sidebarRow(.songs, L10n.tr("Songs"), "music.note")
-                sidebarRow(.albums, L10n.tr("Albums"), "square.stack")
-                sidebarRow(.artists, L10n.tr("Artists"), "music.mic")
-
-                HStack(spacing: 6) {
-                    Text(L10n.tr("Playlists"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button {
-                        newPlaylist.songCount = nil
-                        newPlaylist.create = { [library] name in library.createPlaylist(name: name) }
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(SidebarFooterButtonStyle())
-                    .help(L10n.tr("New Playlist"))
-                    .accessibilityLabel(L10n.tr("New Playlist"))
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 12)
-                .padding(.bottom, 2)
-
-                sidebarRow(.playlists, L10n.tr("All Playlists"), "square.grid.2x2")
-                let favIDs = library.orderedFavourites(history: history).map(\.id)
-                sidebarRow(.favourites, L10n.tr("Favourites"), "heart", badgeCount: library.favourites.count)
-                    .contextMenu {
-                        if !favIDs.isEmpty {
-                            Button(L10n.tr("Play"), systemImage: "play.fill") {
-                                player.playInNamedQueue(favIDs, name: L10n.tr("Favourites"), startAt: 0, shuffle: false)
-                            }
-                            Divider()
-                            TrackMenuItems(ids: favIDs)
-                        }
-                    }
-                ForEach(library.playlists) { playlist in
-                    let resolvedIDs = library.tracks(playlist.trackIDs).map(\.id)
-                    sidebarRow(.playlist(playlist.id), playlist.name, "music.note.list", badgeCount: resolvedIDs.count)
-                        .contextMenu {
-                            if !resolvedIDs.isEmpty {
-                                Button(L10n.tr("Play"), systemImage: "play.fill") {
-                                    player.playInNamedQueue(resolvedIDs, name: playlist.name, startAt: 0, shuffle: false)
-                                }
-                                Divider()
-                            }
-                            Button(L10n.tr("Rename…"), systemImage: "pencil") {
-                                renamingPlaylist = playlist
-                            }
-                            if !resolvedIDs.isEmpty {
-                                TrackMenuItems(ids: resolvedIDs)
-                            }
-                            Divider()
-                            Button(L10n.tr("Delete"), systemImage: "trash", role: .destructive) {
-                                library.deletePlaylist(playlist.id)
-                            }
-                        }
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: library.playlists.map(\.id))
-        }
-        .navigationSplitViewColumnWidth(min: Self.sidebarMinWidth, ideal: Self.sidebarIdealWidth, max: Self.sidebarMaxWidth)
-        .sheet(item: $renamingPlaylist) { playlist in
-            NamePromptSheet(
-                title: L10n.tr("Rename Playlist"),
-                subtitle: L10n.tr("Choose a new name for this playlist."),
-                placeholder: L10n.tr("Playlist name"),
-                confirmLabel: L10n.tr("Rename"),
-                systemImage: "pencil",
-                initialName: playlist.name
-            ) { trimmed in
-                library.renamePlaylist(playlist.id, to: trimmed)
-            }
-            .environment(\.languageManager, languageManager)
-            .environment(\.locale, languageManager.effectiveLocale)
-            .applyTheme(themeManager)
-        }
-        .sheet(isPresented: Binding(
-            get: { updateManager.isSheetPresented },
-            set: { updateManager.isSheetPresented = $0 }
-        )) {
-            UpdateSheet()
-                .environment(\.updateManager, updateManager)
-                .environment(\.languageManager, languageManager)
-                .environment(\.locale, languageManager.effectiveLocale)
-                .applyTheme(themeManager)
-        }
-    }
-
-    private func sidebarSectionHeader(_ title: String) -> some View {
-        Text(title)
+        HStack(spacing: 6) {
+          Text(L10n.tr("Playlists"))
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .padding(.top, 12)
-            .padding(.bottom, 2)
+          Spacer()
+          Button {
+            newPlaylist.songCount = nil
+            newPlaylist.create = { [library] name in library.createPlaylist(name: name) }
+          } label: {
+            Image(systemName: "plus")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .frame(width: 24, height: 24)
+              .contentShape(Circle())
+          }
+          .buttonStyle(SidebarFooterButtonStyle())
+          .help(L10n.tr("New Playlist"))
+          .accessibilityLabel(L10n.tr("New Playlist"))
+        }
+        .padding(.horizontal, 10)
+        .padding(.top, 12)
+        .padding(.bottom, 2)
+
+        sidebarRow(.playlists, L10n.tr("All Playlists"), "square.grid.2x2")
+        let favIDs = library.orderedFavourites(history: history).map(\.id)
+        sidebarRow(
+          .favourites, L10n.tr("Favourites"), "heart", badgeCount: library.favourites.count
+        )
+        .contextMenu {
+          if !favIDs.isEmpty {
+            Button(L10n.tr("Play"), systemImage: "play.fill") {
+              player.playInNamedQueue(
+                favIDs, name: L10n.tr("Favourites"), startAt: 0, shuffle: false)
+            }
+            Divider()
+            TrackMenuItems(ids: favIDs)
+          }
+        }
+        ForEach(library.playlists) { playlist in
+          let resolvedIDs = library.tracks(playlist.trackIDs).map(\.id)
+          sidebarRow(
+            .playlist(playlist.id), playlist.name, "music.note.list", badgeCount: resolvedIDs.count
+          )
+          .contextMenu {
+            if !resolvedIDs.isEmpty {
+              Button(L10n.tr("Play"), systemImage: "play.fill") {
+                player.playInNamedQueue(
+                  resolvedIDs, name: playlist.name, startAt: 0, shuffle: false)
+              }
+              Divider()
+            }
+            Button(L10n.tr("Rename…"), systemImage: "pencil") {
+              renamingPlaylist = playlist
+            }
+            if !resolvedIDs.isEmpty {
+              TrackMenuItems(ids: resolvedIDs)
+            }
+            Divider()
+            Button(L10n.tr("Delete"), systemImage: "trash", role: .destructive) {
+              library.deletePlaylist(playlist.id)
+            }
+          }
+        }
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 8)
+      .animation(
+        TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: library.playlists.map(\.id))
     }
-
-    private func sidebarRow(_ item: SidebarItem, _ title: String, _ icon: String, badgeCount: Int? = nil) -> some View {
-        SidebarRowButton(
-            title: title,
-            icon: icon,
-            badgeCount: badgeCount,
-            isSelected: activeSelection == item
-        ) {
-            handleSelection(item)
-        }
+    .navigationSplitViewColumnWidth(
+      min: Self.sidebarMinWidth, ideal: Self.sidebarIdealWidth, max: Self.sidebarMaxWidth
+    )
+    .sheet(item: $renamingPlaylist) { playlist in
+      NamePromptSheet(
+        title: L10n.tr("Rename Playlist"),
+        subtitle: L10n.tr("Choose a new name for this playlist."),
+        placeholder: L10n.tr("Playlist name"),
+        confirmLabel: L10n.tr("Rename"),
+        systemImage: "pencil",
+        initialName: playlist.name
+      ) { trimmed in
+        library.renamePlaylist(playlist.id, to: trimmed)
+      }
+      .environment(\.languageManager, languageManager)
+      .environment(\.locale, languageManager.effectiveLocale)
+      .applyTheme(themeManager)
     }
-
-    @ViewBuilder
-    private var detail: some View {
-        switch activeSelection {
-        case .songs: SongsView()
-        case .albums: AlbumsView()
-        case .artists: ArtistsView()
-        case .playlists: PlaylistsView()
-        case .favourites: PlaylistDetailView(ref: .favourites)
-        case .playlist(let id): PlaylistDetailView(ref: .user(id))
-        case .queues: SongsView()
-        case .stats: StatsView()
-        case .settings: SettingsView(isSheet: false)
-        }
+    .sheet(
+      isPresented: Binding(
+        get: { updateManager.isSheetPresented },
+        set: { updateManager.isSheetPresented = $0 }
+      )
+    ) {
+      UpdateSheet()
+        .environment(\.updateManager, updateManager)
+        .environment(\.languageManager, languageManager)
+        .environment(\.locale, languageManager.effectiveLocale)
+        .applyTheme(themeManager)
     }
+  }
 
-    @ViewBuilder
-    private var panel: some View {
-        let closePanel = {
-            setSidePanel(nil)
-        }
-        let activePanel = navigation.sidePanel ?? lastSidePanel
-        let isLyrics = activePanel == .lyrics
-        let isQueue = activePanel == .queue
+  private func sidebarSectionHeader(_ title: String) -> some View {
+    Text(title)
+      .font(.caption.weight(.semibold))
+      .foregroundStyle(.secondary)
+      .padding(.horizontal, 10)
+      .padding(.top, 12)
+      .padding(.bottom, 2)
+  }
 
-        ZStack {
-            LyricsView(showsOptionsMenu: isLyrics, onDone: closePanel)
-                .opacity(isLyrics ? 1 : 0)
-                .offset(x: reduceMotion ? 0 : (isLyrics ? 0 : -TimbreMotion.peerSlideOffset))
-                .allowsHitTesting(isLyrics)
-                .accessibilityHidden(!isLyrics)
-
-            NavigationStack {
-                QueuesView(
-                    embeddedInInspector: true,
-                    showsToolbarActions: isQueue,
-                    onDone: closePanel
-                )
-                .modifier(SidebarInspectorInlineNavTitleModifier())
-            }
-            .opacity(isQueue ? 1 : 0)
-            .offset(x: reduceMotion ? 0 : (isQueue ? 0 : TimbreMotion.peerSlideOffset))
-            .allowsHitTesting(isQueue)
-            .accessibilityHidden(!isQueue)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
-        .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: activePanel)
+  private func sidebarRow(
+    _ item: SidebarItem, _ title: String, _ icon: String, badgeCount: Int? = nil
+  ) -> some View {
+    SidebarRowButton(
+      title: title,
+      icon: icon,
+      badgeCount: badgeCount,
+      isSelected: activeSelection == item
+    ) {
+      handleSelection(item)
     }
+  }
 
-    private var dropOverlayBanner: some View {
-        ZStack {
-            Color.black.opacity(0.24)
-            VStack(spacing: 12) {
-                Image(systemName: "arrow.down.doc.fill")
-                    .font(.system(size: 36, weight: .semibold))
-                    .foregroundStyle(themeManager.accentColor)
-                Text(L10n.tr("Drop folders or audio files to add to Timbre"))
-                    .font(.headline)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 22)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(
-                        themeManager.accentColor.opacity(0.65),
-                        style: StrokeStyle(lineWidth: 2, dash: [8, 6])
-                    )
-            }
-            .shadow(color: .black.opacity(0.22), radius: 20, y: 8)
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
+  @ViewBuilder
+  private var detail: some View {
+    switch activeSelection {
+    case .songs: SongsView()
+    case .albums: AlbumsView()
+    case .artists: ArtistsView()
+    case .playlists: PlaylistsView()
+    case .favourites: PlaylistDetailView(ref: .favourites)
+    case .playlist(let id): PlaylistDetailView(ref: .user(id))
+    case .queues: SongsView()
+    case .stats: StatsView()
+    case .settings: SettingsView(isSheet: false)
     }
+  }
 
-    private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
-        let validProviders = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) }
-        guard !validProviders.isEmpty else { return false }
-        Task { @MainActor in
-            var urls: [URL] = []
-            for provider in validProviders {
-                if let url = await Self.loadDroppedFileURL(from: provider) {
-                    urls.append(url)
-                }
-            }
-            guard !urls.isEmpty else { return }
-            await processDroppedURLs(urls)
-        }
-        return true
+  @ViewBuilder
+  private var panel: some View {
+    let closePanel = {
+      setSidePanel(nil)
     }
+    let activePanel = navigation.sidePanel ?? lastSidePanel
+    let isLyrics = activePanel == .lyrics
+    let isQueue = activePanel == .queue
 
-    private func processDroppedURLs(_ urls: [URL]) async {
-        var matchedTrackIDs: [String] = []
-        var audioURLsToImport: [URL] = []
+    ZStack {
+      LyricsView(showsOptionsMenu: isLyrics, onDone: closePanel)
+        .opacity(isLyrics ? 1 : 0)
+        .offset(x: reduceMotion ? 0 : (isLyrics ? 0 : -TimbreMotion.peerSlideOffset))
+        .allowsHitTesting(isLyrics)
+        .accessibilityHidden(!isLyrics)
 
-        for url in urls {
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      NavigationStack {
+        QueuesView(
+          embeddedInInspector: true,
+          showsToolbarActions: isQueue,
+          onDone: closePanel
+        )
+        .modifier(SidebarInspectorInlineNavTitleModifier())
+      }
+      .opacity(isQueue ? 1 : 0)
+      .offset(x: reduceMotion ? 0 : (isQueue ? 0 : TimbreMotion.peerSlideOffset))
+      .allowsHitTesting(isQueue)
+      .accessibilityHidden(!isQueue)
+    }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .clipped()
+    .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: activePanel)
+  }
 
-            var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
+  private var dropOverlayBanner: some View {
+    ZStack {
+      Color.black.opacity(0.24)
+      VStack(spacing: 12) {
+        Image(systemName: "arrow.down.doc.fill")
+          .font(.system(size: 36, weight: .semibold))
+          .foregroundStyle(themeManager.accentColor)
+        Text(L10n.tr("Drop folders or audio files to add to Timbre"))
+          .font(.headline)
+          .multilineTextAlignment(.center)
+      }
+      .padding(.horizontal, 28)
+      .padding(.vertical, 22)
+      .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+      .overlay {
+        RoundedRectangle(cornerRadius: 18, style: .continuous)
+          .strokeBorder(
+            themeManager.accentColor.opacity(0.65),
+            style: StrokeStyle(lineWidth: 2, dash: [8, 6])
+          )
+      }
+      .shadow(color: .black.opacity(0.22), radius: 20, y: 8)
+    }
+    .ignoresSafeArea()
+    .allowsHitTesting(false)
+  }
 
-            if isDir.boolValue {
-                do {
-                    try await library.addRoot(url: url)
-                    toastManager.show(
-                        L10n.tr("Added folder “%@”", url.lastPathComponent),
-                        systemImage: "folder.badge.plus"
-                    )
-                } catch LibraryError.duplicateRoot {
-                    toastManager.show(
-                        L10n.tr("That location is already in your library."),
-                        systemImage: "folder"
-                    )
-                } catch {
-                    toastManager.show(error.localizedDescription, systemImage: "exclamationmark.triangle.fill")
-                }
-            } else if FolderScanner.audioExtensions.contains(url.pathExtension.lowercased()) {
-                if let existing = findExistingTrack(for: url) {
-                    matchedTrackIDs.append(existing.id)
-                } else {
-                    audioURLsToImport.append(url)
-                }
-            }
+  private func handleDroppedProviders(_ providers: [NSItemProvider]) -> Bool {
+    let validProviders = providers.filter {
+      $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+    }
+    guard !validProviders.isEmpty else { return false }
+    Task { @MainActor in
+      var urls: [URL] = []
+      for provider in validProviders {
+        if let url = await Self.loadDroppedFileURL(from: provider) {
+          urls.append(url)
         }
+      }
+      guard !urls.isEmpty else { return }
+      await processDroppedURLs(urls)
+    }
+    return true
+  }
 
-        var importedTrackIDs: [String] = []
-        if !audioURLsToImport.isEmpty {
-            if library.appFolderRemoved {
-                await library.restoreAppFolder()
-            }
-            let targetDir = library.defaultLocalSaveDirectory
-            let fm = FileManager.default
-            try? fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+  private func processDroppedURLs(_ urls: [URL]) async {
+    var matchedTrackIDs: [String] = []
+    var audioURLsToImport: [URL] = []
 
-            var copiedURLs: [URL] = []
-            for srcURL in audioURLsToImport {
-                let scoped = srcURL.startAccessingSecurityScopedResource()
-                defer { if scoped { srcURL.stopAccessingSecurityScopedResource() } }
+    for url in urls {
+      let scoped = url.startAccessingSecurityScopedResource()
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
-                let destURL = Self.uniqueDestinationURL(in: targetDir, fileName: srcURL.lastPathComponent)
-                do {
-                    try fm.copyItem(at: srcURL, to: destURL)
-                    copiedURLs.append(destURL)
-                } catch {
-                    toastManager.show(error.localizedDescription, systemImage: "exclamationmark.triangle.fill")
-                }
-            }
+      var isDir: ObjCBool = false
+      guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else { continue }
 
-            if !copiedURLs.isEmpty {
-                await library.rescan()
-                for copiedURL in copiedURLs {
-                    if let imported = findExistingTrack(for: copiedURL) {
-                        importedTrackIDs.append(imported.id)
-                    }
-                }
-            }
+      if isDir.boolValue {
+        do {
+          try await library.addRoot(url: url)
+          toastManager.show(
+            L10n.tr("Added folder “%@”", url.lastPathComponent),
+            systemImage: "folder.badge.plus"
+          )
+        } catch LibraryError.duplicateRoot {
+          toastManager.show(
+            L10n.tr("That location is already in your library."),
+            systemImage: "folder"
+          )
+        } catch {
+          toastManager.show(
+            error.localizedDescription, systemImage: "exclamationmark.triangle.fill")
         }
-
-        let playIDs = matchedTrackIDs + importedTrackIDs
-        guard !playIDs.isEmpty else { return }
-        player.play(playIDs, startAt: 0)
-        if !importedTrackIDs.isEmpty {
-            toastManager.show(
-                L10n.tr("Added and playing %@", L10n.songCount(importedTrackIDs.count)),
-                systemImage: "play.circle.fill"
-            )
+      } else if FolderScanner.audioExtensions.contains(url.pathExtension.lowercased()) {
+        if let existing = findExistingTrack(for: url) {
+          matchedTrackIDs.append(existing.id)
         } else {
-            toastManager.show(
-                L10n.tr("Playing %@", L10n.songCount(matchedTrackIDs.count)),
-                systemImage: "play.circle.fill"
-            )
+          audioURLsToImport.append(url)
         }
+      }
     }
 
-    private func findExistingTrack(for url: URL) -> Track? {
-        guard let match = library.containingLocalRoot(for: url) else { return nil }
-        let targetRel = LibraryRoot.normalizeFolderPath(match.relativePath)
-        return library.tracks.first {
-            $0.rootID == match.root.id && LibraryRoot.normalizeFolderPath($0.relativePath) == targetRel
+    var importedTrackIDs: [String] = []
+    if !audioURLsToImport.isEmpty {
+      if library.appFolderRemoved {
+        await library.restoreAppFolder()
+      }
+      let targetDir = library.defaultLocalSaveDirectory
+      let fm = FileManager.default
+      try? fm.createDirectory(at: targetDir, withIntermediateDirectories: true)
+
+      var copiedURLs: [URL] = []
+      for srcURL in audioURLsToImport {
+        let scoped = srcURL.startAccessingSecurityScopedResource()
+        defer { if scoped { srcURL.stopAccessingSecurityScopedResource() } }
+
+        let destURL = Self.uniqueDestinationURL(in: targetDir, fileName: srcURL.lastPathComponent)
+        do {
+          try fm.copyItem(at: srcURL, to: destURL)
+          copiedURLs.append(destURL)
+        } catch {
+          toastManager.show(
+            error.localizedDescription, systemImage: "exclamationmark.triangle.fill")
         }
+      }
+
+      if !copiedURLs.isEmpty {
+        await library.rescan()
+        for copiedURL in copiedURLs {
+          if let imported = findExistingTrack(for: copiedURL) {
+            importedTrackIDs.append(imported.id)
+          }
+        }
+      }
     }
 
-    private static func uniqueDestinationURL(in directory: URL, fileName: String) -> URL {
-        let fm = FileManager.default
-        let initial = directory.appendingPathComponent(fileName, isDirectory: false)
-        guard fm.fileExists(atPath: initial.path) else { return initial }
-        let base = initial.deletingPathExtension().lastPathComponent
-        let ext = initial.pathExtension
-        for index in 1...999 {
-            let candidateName = ext.isEmpty ? "\(base)-\(index)" : "\(base)-\(index).\(ext)"
-            let candidate = directory.appendingPathComponent(candidateName, isDirectory: false)
-            if !fm.fileExists(atPath: candidate.path) {
-                return candidate
-            }
-        }
-        return directory.appendingPathComponent("\(UUID().uuidString)-\(fileName)", isDirectory: false)
+    let playIDs = matchedTrackIDs + importedTrackIDs
+    guard !playIDs.isEmpty else { return }
+    player.play(playIDs, startAt: 0)
+    if !importedTrackIDs.isEmpty {
+      toastManager.show(
+        L10n.tr("Added and playing %@", L10n.songCount(importedTrackIDs.count)),
+        systemImage: "play.circle.fill"
+      )
+    } else {
+      toastManager.show(
+        L10n.tr("Playing %@", L10n.songCount(matchedTrackIDs.count)),
+        systemImage: "play.circle.fill"
+      )
     }
+  }
 
-    private nonisolated static func loadDroppedFileURL(from provider: NSItemProvider) async -> URL? {
-        await withCheckedContinuation { continuation in
-            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                if let url = item as? URL {
-                    continuation.resume(returning: url)
-                } else if let data = item as? Data,
-                          let url = URL(dataRepresentation: data, relativeTo: nil) {
-                    continuation.resume(returning: url)
-                } else if let str = item as? String,
-                          let url = URL(string: str) {
-                    continuation.resume(returning: url)
-                } else {
-                    continuation.resume(returning: nil)
-                }
-            }
-        }
+  private func findExistingTrack(for url: URL) -> Track? {
+    guard let match = library.containingLocalRoot(for: url) else { return nil }
+    let targetRel = LibraryRoot.normalizeFolderPath(match.relativePath)
+    return library.tracks.first {
+      $0.rootID == match.root.id && LibraryRoot.normalizeFolderPath($0.relativePath) == targetRel
     }
+  }
+
+  private static func uniqueDestinationURL(in directory: URL, fileName: String) -> URL {
+    let fm = FileManager.default
+    let initial = directory.appendingPathComponent(fileName, isDirectory: false)
+    guard fm.fileExists(atPath: initial.path) else { return initial }
+    let base = initial.deletingPathExtension().lastPathComponent
+    let ext = initial.pathExtension
+    for index in 1...999 {
+      let candidateName = ext.isEmpty ? "\(base)-\(index)" : "\(base)-\(index).\(ext)"
+      let candidate = directory.appendingPathComponent(candidateName, isDirectory: false)
+      if !fm.fileExists(atPath: candidate.path) {
+        return candidate
+      }
+    }
+    return directory.appendingPathComponent("\(UUID().uuidString)-\(fileName)", isDirectory: false)
+  }
+
+  private nonisolated static func loadDroppedFileURL(from provider: NSItemProvider) async -> URL? {
+    await withCheckedContinuation { continuation in
+      provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+        if let url = item as? URL {
+          continuation.resume(returning: url)
+        } else if let data = item as? Data,
+          let url = URL(dataRepresentation: data, relativeTo: nil)
+        {
+          continuation.resume(returning: url)
+        } else if let str = item as? String,
+          let url = URL(string: str)
+        {
+          continuation.resume(returning: url)
+        } else {
+          continuation.resume(returning: nil)
+        }
+      }
+    }
+  }
 }
 
 private struct SidebarRowButton: View {
-    let title: String
-    let icon: String
-    var badgeCount: Int? = nil
-    let isSelected: Bool
-    let action: () -> Void
+  let title: String
+  let icon: String
+  var badgeCount: Int? = nil
+  let isSelected: Bool
+  let action: () -> Void
 
-    @Environment(\.themeManager) private var themeManager
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var isHovered = false
+  @Environment(\.themeManager) private var themeManager
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var isHovered = false
 
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(isSelected ? themeManager.accentColor : Color.primary.opacity(0.82))
-                    .frame(width: 22, height: 20, alignment: .center)
-                Text(title)
-                    .font(.body)
-                    .fontWeight(isSelected ? .medium : .regular)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if let badgeCount, badgeCount > 0 {
-                    Text("\(badgeCount)")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .layoutPriority(1)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-            .fixedSize(horizontal: false, vertical: true)
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 10) {
+        Image(systemName: icon)
+          .font(.system(size: 16, weight: .regular))
+          .foregroundStyle(isSelected ? themeManager.accentColor : Color.primary.opacity(0.82))
+          .frame(width: 22, height: 20, alignment: .center)
+        Text(title)
+          .font(.body)
+          .fontWeight(isSelected ? .medium : .regular)
+          .foregroundStyle(.primary)
+          .lineLimit(1)
+        Spacer(minLength: 4)
+        if let badgeCount, badgeCount > 0 {
+          Text("\(badgeCount)")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
         }
-        .buttonStyle(
-            SidebarPillButtonStyle(
-                isSelected: isSelected,
-                isHovered: isHovered,
-                reduceMotion: reduceMotion
-            )
-        )
-        .onHover { isHovered = $0 }
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+      }
+      .padding(.horizontal, 10)
+      .padding(.vertical, 6)
+      .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+      .fixedSize(horizontal: false, vertical: true)
+      .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
+    .buttonStyle(
+      SidebarPillButtonStyle(
+        isSelected: isSelected,
+        isHovered: isHovered,
+        reduceMotion: reduceMotion
+      )
+    )
+    .onHover { isHovered = $0 }
+    .accessibilityAddTraits(isSelected ? .isSelected : [])
+  }
 }
 
 private struct SidebarPillButtonStyle: ButtonStyle {
-    let isSelected: Bool
-    let isHovered: Bool
-    let reduceMotion: Bool
+  let isSelected: Bool
+  let isHovered: Bool
+  let reduceMotion: Bool
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                backgroundColor(isPressed: configuration.isPressed),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .animation(TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: configuration.isPressed)
-    }
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .background(
+        backgroundColor(isPressed: configuration.isPressed),
+        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+      )
+      .animation(
+        TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: configuration.isPressed)
+  }
 
-    private func backgroundColor(isPressed: Bool) -> Color {
-        if isPressed {
-            return isSelected ? Color.primary.opacity(0.12) : Color.primary.opacity(0.08)
-        }
-        if isSelected {
-            return Color.primary.opacity(0.08)
-        }
-        if isHovered {
-            return Color.primary.opacity(0.05)
-        }
-        return .clear
+  private func backgroundColor(isPressed: Bool) -> Color {
+    if isPressed {
+      return isSelected ? Color.primary.opacity(0.12) : Color.primary.opacity(0.08)
     }
+    if isSelected {
+      return Color.primary.opacity(0.08)
+    }
+    if isHovered {
+      return Color.primary.opacity(0.05)
+    }
+    return .clear
+  }
 }
 
 private struct SidebarFooterButtonStyle: ButtonStyle {
-    @State private var isHovered = false
+  @State private var isHovered = false
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .background(
-                configuration.isPressed
-                    ? Color.primary.opacity(0.10)
-                    : (isHovered ? Color.primary.opacity(0.06) : .clear),
-                in: Circle()
-            )
-            .onHover { isHovered = $0 }
-    }
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .background(
+        configuration.isPressed
+          ? Color.primary.opacity(0.10)
+          : (isHovered ? Color.primary.opacity(0.06) : .clear),
+        in: Circle()
+      )
+      .onHover { isHovered = $0 }
+  }
 }
 
 private struct SidebarPaneModifier: ViewModifier {
-    let themeManager: ThemeManager
+  let themeManager: ThemeManager
 
-    func body(content: Content) -> some View {
-        let backed = content.background { ThemeBackdropView(role: .sidebar) }
-        if let scheme = themeManager.sidebarColorSchemeOverride,
-           let fg = themeManager.sidebarPrimaryForegroundColor {
-            backed
-                .foregroundStyle(fg, fg.opacity(0.68))
-                .environment(\.colorScheme, scheme)
-        } else if let scheme = themeManager.sidebarColorSchemeOverride {
-            backed
-                .environment(\.colorScheme, scheme)
-        } else if let fg = themeManager.sidebarPrimaryForegroundColor {
-            backed
-                .foregroundStyle(fg, fg.opacity(0.68))
-        } else {
-            backed
-        }
+  func body(content: Content) -> some View {
+    let backed = content.background { ThemeBackdropView(role: .sidebar) }
+    if let scheme = themeManager.sidebarColorSchemeOverride,
+      let fg = themeManager.sidebarPrimaryForegroundColor
+    {
+      backed
+        .foregroundStyle(fg, fg.opacity(0.68))
+        .environment(\.colorScheme, scheme)
+    } else if let scheme = themeManager.sidebarColorSchemeOverride {
+      backed
+        .environment(\.colorScheme, scheme)
+    } else if let fg = themeManager.sidebarPrimaryForegroundColor {
+      backed
+        .foregroundStyle(fg, fg.opacity(0.68))
+    } else {
+      backed
     }
+  }
 }
