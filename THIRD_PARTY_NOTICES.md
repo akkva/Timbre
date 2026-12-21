@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Timbre is licensed under the GNU General Public License v3.0 (see LICENSE). Certain
+Timbre is licensed under the GNU General Public License v3.0 (see [LICENSE](https://github.com/akkva/Timbre/blob/main/LICENSE)). Certain
 lyrics client concepts, decryption/parsing logic, or endpoint references draw from
 third-party repositories under their respective licenses, and inherited portions may also
 carry upstream notices:
