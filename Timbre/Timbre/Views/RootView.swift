@@ -100,6 +100,26 @@ private enum TitlebarSeparatorHider {
       walkSubviews(of: subview)
     }
   }
+
+  static func refreshSplitCursorRects(in window: NSWindow?) {
+    guard let window else { return }
+    let targetWindow = window
+    DispatchQueue.main.async {
+      guard let contentView = targetWindow.contentView else { return }
+      targetWindow.invalidateCursorRects(for: contentView)
+      refreshSplitViews(in: contentView)
+    }
+  }
+
+  private static func refreshSplitViews(in view: NSView) {
+    if let splitView = view as? NSSplitView {
+      splitView.window?.invalidateCursorRects(for: splitView)
+      splitView.needsDisplay = true
+    }
+    for subview in view.subviews {
+      refreshSplitViews(in: subview)
+    }
+  }
 }
 
 private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
@@ -124,15 +144,28 @@ private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
       .onChange(of: overlayVisible) { _, _ in
         scheduleHide()
       }
-      .onChange(of: transitionActive) { _, _ in
+      .onChange(of: transitionActive) { _, isActive in
         scheduleHide()
+        if !isActive {
+          let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+          TitlebarSeparatorHider.refreshSplitCursorRects(in: target)
+        }
       }
   }
 
   private func scheduleHide() {
-    guard !transitionActive else { return }
     let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
     TitlebarSeparatorHider.hideSeparators(in: target)
+    DispatchQueue.main.async {
+      let resolved = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+      TitlebarSeparatorHider.hideSeparators(in: resolved)
+    }
+    if transitionActive {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
+        let resolved = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+        TitlebarSeparatorHider.hideSeparators(in: resolved)
+      }
+    }
   }
 }
 
@@ -246,6 +279,7 @@ struct RootView: View {
         isPlayerTransitionActive = false
         isPlayerDismissing = false
       }
+      TitlebarSeparatorHider.refreshSplitCursorRects(in: NSApp.keyWindow ?? NSApp.mainWindow)
     }
   }
 
@@ -344,6 +378,7 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(red: 0.10, green: 0.08, blue: 0.14))
+        .clipped()
         .ignoresSafeArea()
         .transition(playerTransition)
         .allowsHitTesting(localShowPlayer)
@@ -363,7 +398,6 @@ struct RootView: View {
         .zIndex(3)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .clipped()
     .ignoresSafeArea()
     .modifier(
       ForceHideTitlebarSeparatorModifier(
@@ -393,6 +427,7 @@ struct RootView: View {
         showCompactLyrics = false
         navigation.sidePanel = .lyrics
       }
+      TitlebarSeparatorHider.refreshSplitCursorRects(in: NSApp.keyWindow ?? NSApp.mainWindow)
     }
     .sheet(isPresented: playerShown(when: !inWindowPlayer)) {
       fullPlayerView()
