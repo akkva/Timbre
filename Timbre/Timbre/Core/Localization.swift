@@ -633,8 +633,8 @@ enum L10n {
     "Includes %@": "将包含 %@",
     "At least one queue is required": "至少需要保留一个队列",
     "No Lyrics": "暂无歌词",
-    "Import a .lrc or .txt file for this song, or put one with the same name next to it.":
-      "为此歌曲导入 .lrc 或 .txt 文件，或将同名歌词文件放在音频文件旁。",
+    "Import a lyrics file, or place a matching one in the same folder.":
+      "导入歌词文件，或在同目录下放置同名文件。",
     "Import from File…": "从文件导入…",
     "Lyrics Options": "歌词选项",
     "Remove Imported Lyrics": "移除已导入的歌词",
