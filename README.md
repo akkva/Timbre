@@ -44,4 +44,4 @@ cd Timbre
 
 ## License
 
-Timbre is licensed under the GNU General Public License v3.0 (see `LICENSE`). Prior releases distributed under the MIT License remain governed by that license; see `THIRD_PARTY_NOTICES.md` for upstream and third-party notices.
+Timbre is licensed under the GNU General Public License v3.0 (see [LICENSE](https://github.com/akkva/Timbre/blob/main/LICENSE)). Any earlier MIT-licensed distributions remain governed by the MIT License; see [THIRD_PARTY_NOTICES](https://github.com/akkva/Timbre/blob/main/THIRD_PARTY_NOTICES.md) for upstream and third-party notices.
