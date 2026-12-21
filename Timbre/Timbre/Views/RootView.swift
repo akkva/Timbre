@@ -224,40 +224,24 @@ struct RootView: View {
       isPlayerTransitionActive = true
       if presented {
         showCompactLyrics = false
+        isPlayerDismissing = false
+      } else {
+        isPlayerDismissing = true
       }
       localShowPlayer = presented
       navigation.showPlayer = presented
     }
 
     if presented {
-      var mountTx = Transaction()
-      mountTx.animation = nil
-      withTransaction(mountTx) {
-        isPlayerDismissing = false
-        isFullPlayerAnimatingIn = false
-        isPlayerOverlayVisible = false
-      }
-
-      presentAnimationTask = Task { @MainActor in
-        await Task.yield()
-        guard !Task.isCancelled, generation == transitionGeneration else { return }
-        let enterAnim: Animation =
-          reduceMotion
-          ? .easeOut(duration: 0.18)
-          : .timingCurve(0.22, 0.88, 0.32, 1.0, duration: 0.36)
-        withAnimation(enterAnim) {
-          isPlayerOverlayVisible = true
-          isFullPlayerAnimatingIn = true
-        }
+      let enterAnim: Animation =
+        reduceMotion
+        ? .easeOut(duration: 0.18)
+        : .spring(response: 0.34, dampingFraction: 0.88, blendDuration: 0.08)
+      withAnimation(enterAnim) {
+        isPlayerOverlayVisible = true
+        isFullPlayerAnimatingIn = true
       }
     } else {
-      var dismissTx = Transaction()
-      dismissTx.animation = nil
-      dismissTx.disablesAnimations = true
-      withTransaction(dismissTx) {
-        isPlayerDismissing = true
-      }
-
       let exitAnim: Animation =
         reduceMotion
         ? .easeInOut(duration: 0.18)

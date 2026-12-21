@@ -1,4 +1,5 @@
 import AppKit
+import CoreImage
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -31,7 +32,7 @@ struct PlayerExtractedPalette: Equatable {
   nonisolated static func extract(from nsImage: NSImage?) -> PlayerExtractedPalette {
     guard let nsImage else { return .fallback }
 
-    let sampleSize = NSSize(width: 24, height: 24)
+    let sampleSize = NSSize(width: 16, height: 16)
     let rep = NSBitmapImageRep(
       bitmapDataPlanes: nil,
       pixelsWide: Int(sampleSize.width),
@@ -157,6 +158,48 @@ enum PlayerPaletteCache {
     c.countLimit = 128
     return c
   }()
+
+  private static let blurredBackdropCache: NSCache<NSString, NSImage> = {
+    let c = NSCache<NSString, NSImage>()
+    c.countLimit = 128
+    return c
+  }()
+
+  nonisolated static func blurredBackdropImage(
+    forKey key: String?, artwork: NSImage?, radius: CGFloat = 28
+  ) -> NSImage? {
+    guard let artwork else { return nil }
+    if let key {
+      lock.lock()
+      let cached = blurredBackdropCache.object(forKey: key as NSString)
+      lock.unlock()
+      if let cached {
+        return cached
+      }
+    }
+    let small = downsampledImage(artwork, maxDimension: 96)
+    let blurred = applyGaussianBlur(to: small, radius: radius) ?? small
+    if let key {
+      lock.lock()
+      blurredBackdropCache.setObject(blurred, forKey: key as NSString)
+      lock.unlock()
+    }
+    return blurred
+  }
+
+  nonisolated private static func applyGaussianBlur(to image: NSImage, radius: CGFloat) -> NSImage? {
+    guard let tiff = image.tiffRepresentation,
+          let ciImage = CIImage(data: tiff) else { return nil }
+    let filter = CIFilter(name: "CIGaussianBlur")
+    filter?.setValue(ciImage, forKey: kCIInputImageKey)
+    filter?.setValue(radius, forKey: kCIInputRadiusKey)
+    guard let output = filter?.outputImage else { return nil }
+    let extent = ciImage.extent.insetBy(dx: -radius * 1.5, dy: -radius * 1.5)
+    let cropped = output.cropped(to: extent)
+    let ctx = CIContext(options: [.useSoftwareRenderer: false])
+    guard let cgImage = ctx.createCGImage(cropped, from: extent) else { return nil }
+    return NSImage(cgImage: cgImage, size: NSSize(width: extent.width, height: extent.height))
+  }
 
   nonisolated static func palette(forKey key: String?, artwork: NSImage?) -> PlayerExtractedPalette
   {
@@ -1140,7 +1183,7 @@ private struct ArtworkBlurredGradientBackdrop: View {
     _palette = State(initialValue: initialPalette)
     if let initialArtwork {
       _backdropImage = State(
-        initialValue: PlayerPaletteCache.downsampledImage(initialArtwork, maxDimension: 64))
+        initialValue: PlayerPaletteCache.blurredBackdropImage(forKey: nil, artwork: initialArtwork, radius: 28))
     } else {
       _backdropImage = State(initialValue: nil)
     }
@@ -1169,8 +1212,7 @@ private struct ArtworkBlurredGradientBackdrop: View {
             Image(nsImage: backdropImage)
               .resizable()
               .scaledToFill()
-              .scaleEffect(1.22)
-              .blur(radius: 80)
+              .scaleEffect(1.12)
               .saturation(1.22)
               .opacity(0.58)
           }
@@ -1229,7 +1271,7 @@ private struct ArtworkBlurredGradientBackdrop: View {
 
     let result = await Task.detached(priority: .userInitiated) {
       let extracted = PlayerPaletteCache.palette(forKey: key, artwork: loaded)
-      let image = PlayerPaletteCache.backdropImage(forKey: key, artwork: loaded, maxDimension: 64)
+      let image = PlayerPaletteCache.blurredBackdropImage(forKey: key, artwork: loaded, radius: 28)
       return (extracted, image)
     }.value
 
