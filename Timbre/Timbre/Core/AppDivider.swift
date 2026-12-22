@@ -62,3 +62,36 @@ struct AppDivider: View {
       .frame(maxWidth: .infinity)
   }
 }
+
+struct AppCardBackground: View {
+  let cornerRadius: CGFloat
+  let themeManager: ThemeManager
+  let colorScheme: ColorScheme
+
+  init(
+    cornerRadius: CGFloat = 12,
+    themeManager: ThemeManager,
+    colorScheme: ColorScheme
+  ) {
+    self.cornerRadius = cornerRadius
+    self.themeManager = themeManager
+    self.colorScheme = colorScheme
+  }
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+    ZStack {
+      shape.fill(.ultraThinMaterial)
+      if colorScheme == .dark {
+        shape.fill(Color.black.opacity(themeManager.hasBackgroundImage ? 0.06 : 0.012))
+      } else {
+        shape.fill(
+          themeManager.hasBackgroundImage
+            ? Color(nsColor: .controlBackgroundColor).opacity(0.68)
+            : Color(nsColor: .controlBackgroundColor).opacity(0.84)
+        )
+        shape.fill(Color.primary.opacity(themeManager.hasBackgroundImage ? 0.04 : 0.026))
+      }
+    }
+  }
+}

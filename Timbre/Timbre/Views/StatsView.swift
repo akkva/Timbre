@@ -51,6 +51,7 @@ struct StatsView: View {
   @Environment(LibraryStore.self) private var library
   @Environment(PlayerController.self) private var player
   @Environment(\.themeManager) private var themeManager
+  @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("statsSection") private var section: Section = .recent
   @AppStorage("statsCountOrder") private var order: CountOrder = .most
@@ -232,7 +233,12 @@ struct StatsView: View {
       }
     }
     .padding(14)
-    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .background(
+      AppCardBackground(
+        themeManager: themeManager,
+        colorScheme: colorScheme
+      )
+    )
     .padding(.vertical, 4)
   }
 

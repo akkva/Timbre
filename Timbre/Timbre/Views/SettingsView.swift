@@ -133,8 +133,10 @@ struct SettingsView: View {
       DesktopLyricsSettings.minWidth + 100,
       DesktopLyricsSettings.maxAllowedWidth(for: NSScreen.main)
     )
-    let displayedFontSize = draftFontSize ?? Double(DesktopLyricsSettings.sanitizeFontSize(settings.fontSize))
-    let displayedWidth = draftPanelWidth ?? Double(DesktopLyricsSettings.clampWidth(settings.panelWidth))
+    let displayedFontSize =
+      draftFontSize ?? Double(DesktopLyricsSettings.sanitizeFontSize(settings.fontSize))
+    let displayedWidth =
+      draftPanelWidth ?? Double(DesktopLyricsSettings.clampWidth(settings.panelWidth))
 
     return settingsCard(title: L10n.tr("Desktop Lyrics")) {
       Toggle(
@@ -230,7 +232,9 @@ struct SettingsView: View {
         }
         Slider(
           value: Binding(
-            get: { min(max(displayedWidth, Double(DesktopLyricsSettings.minWidth)), Double(maxWidth)) },
+            get: {
+              min(max(displayedWidth, Double(DesktopLyricsSettings.minWidth)), Double(maxWidth))
+            },
             set: { newValue in
               let clamped = Double(DesktopLyricsSettings.clampWidth(CGFloat(newValue)))
               draftPanelWidth = clamped
@@ -586,21 +590,12 @@ struct SettingsView: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(16)
-      .background {
-        ZStack {
-          shape.fill(.ultraThinMaterial)
-          if colorScheme == .dark {
-            shape.fill(Color.white.opacity(themeManager.hasBackgroundImage ? 0.06 : 0.012))
-          } else {
-            shape.fill(
-              themeManager.hasBackgroundImage
-                ? Color(nsColor: .controlBackgroundColor).opacity(0.68)
-                : Color(nsColor: .controlBackgroundColor).opacity(0.84)
-            )
-            shape.fill(Color.primary.opacity(themeManager.hasBackgroundImage ? 0.04 : 0.026))
-          }
-        }
-      }
+      .background(
+        AppCardBackground(
+          themeManager: themeManager,
+          colorScheme: colorScheme
+        )
+      )
     }
   }
 
