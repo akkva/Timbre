@@ -842,6 +842,7 @@ enum L10n {
     "Toggle Lyrics Panel": "切换歌词面板",
     "Toggle Queue Panel": "切换队列面板",
     "Mini Player": "迷你播放器",
+    "Pin Mini Player on Top": "迷你播放器置顶",
     "Expand Artwork": "展开封面",
     "Collapse Artwork": "收起封面",
     "Show Artwork": "显示封面",

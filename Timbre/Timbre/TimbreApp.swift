@@ -117,6 +117,7 @@ final class EqualizerWindowController: NSObject, NSWindowDelegate {
   }
 }
 
+
 struct MainWindowAccessor: NSViewRepresentable {
   let onResolve: (NSWindow) -> Void
 
@@ -157,16 +158,25 @@ private struct MiniPlayerWindowConfigurator: NSViewRepresentable {
   private func configure(window: NSWindow?) {
     guard let window else { return }
     window.identifier = NSUserInterfaceItemIdentifier("mini-player")
+    let pinned = UserDefaults.standard.bool(forKey: "miniPlayerAlwaysOnTop")
+    window.level = pinned ? .floating : .normal
     window.isOpaque = false
     window.backgroundColor = .clear
+    window.hasShadow = true
     window.titlebarAppearsTransparent = true
     window.titleVisibility = .hidden
     window.isMovableByWindowBackground = false
     window.tabbingMode = .disallowed
+    window.collectionBehavior.insert(.fullScreenAuxiliary)
+    if let contentView = window.contentView {
+      contentView.wantsLayer = true
+      contentView.layer?.backgroundColor = NSColor.clear.cgColor
+    }
   }
 }
 
 @MainActor
+@Observable
 final class AppModel {
   let library: LibraryStore
   let queues: QueueStore
@@ -180,6 +190,27 @@ final class AppModel {
   let equalizerWindow = EqualizerWindowController()
   let desktopLyricsWindow = DesktopLyricsWindowController()
   var didRunInitialLoad = false
+
+  private static let miniPlayerPinnedKey = "miniPlayerAlwaysOnTop"
+  var isMiniPlayerPinned: Bool = UserDefaults.standard.bool(forKey: miniPlayerPinnedKey) {
+    didSet {
+      UserDefaults.standard.set(isMiniPlayerPinned, forKey: Self.miniPlayerPinnedKey)
+      applyMiniPlayerWindowLevel()
+    }
+  }
+
+  func toggleMiniPlayerPinned() {
+    isMiniPlayerPinned.toggle()
+  }
+
+  func applyMiniPlayerWindowLevel() {
+    let targetLevel: NSWindow.Level = isMiniPlayerPinned ? .floating : .normal
+    for window in NSApp.windows where window.identifier?.rawValue == "mini-player" {
+      if window.level != targetLevel {
+        window.level = targetLevel
+      }
+    }
+  }
 
   init() {
     let support = Persistence.supportDirectory
@@ -230,6 +261,8 @@ struct TimbreMacApp: App {
   @State private var songInfo = SongInfoPrompt()
   @State private var deletePrompt = DeleteItemPrompt()
   @State private var spacebarMonitor: Any?
+  @AppStorage("miniPlayerAlwaysOnTop") private var miniPlayerAlwaysOnTop = false
+  @State private var menuUpdateTrigger = UUID()
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openWindow) private var openWindow
 
@@ -270,6 +303,8 @@ struct TimbreMacApp: App {
           installSpacebarMonitorIfNeeded()
           guard !model.didRunInitialLoad else { return }
           model.didRunInitialLoad = true
+          model.isMiniPlayerPinned = miniPlayerAlwaysOnTop
+          model.applyMiniPlayerWindowLevel()
           if model.desktopLyricsWindow.settings.isVisible {
             model.desktopLyricsWindow.restoreIfNeeded(model: model)
           }
@@ -295,6 +330,12 @@ struct TimbreMacApp: App {
         model.player.reconcileOnForeground()
         model.desktopLyricsWindow.refreshHoverStateIfNeeded()
       }
+    }
+    .onChange(of: miniPlayerAlwaysOnTop) { _, newValue in
+      if model.isMiniPlayerPinned != newValue {
+        model.isMiniPlayerPinned = newValue
+      }
+      menuUpdateTrigger = UUID()
     }
     .commands {
       CommandGroup(replacing: .newItem) {
@@ -341,119 +382,9 @@ struct TimbreMacApp: App {
         }
       }
 
-      CommandGroup(after: .windowArrangement) {
-        Button(L10n.tr("Mini Player")) {
-          openWindow(id: "mini-player")
-        }
-        .keyboardShortcut("n", modifiers: [.command, .shift])
-
-        Button(L10n.tr("Equalizer")) {
-          model.equalizerWindow.show(model: model)
-        }
-        .keyboardShortcut("e", modifiers: [.command, .shift])
-
-        Button(L10n.tr("Desktop Lyrics")) {
-          model.desktopLyricsWindow.toggle(model: model)
-        }
-        .keyboardShortcut("d", modifiers: [.command, .shift])
-
-        Button(
-          model.desktopLyricsWindow.settings.isLocked
-            ? L10n.tr("Unlock Desktop Lyrics")
-            : L10n.tr("Lock Desktop Lyrics")
-        ) {
-          model.desktopLyricsWindow.setLocked(!model.desktopLyricsWindow.settings.isLocked)
-        }
-        .keyboardShortcut("l", modifiers: [.command, .option, .shift])
-      }
-
-      CommandMenu(L10n.tr("Playback")) {
-        Button(L10n.tr("Play or Pause")) {
-          model.player.togglePlayPause()
-        }
-        .keyboardShortcut("p", modifiers: .command)
-        .disabled(model.player.currentTrack == nil)
-
-        Button(L10n.tr("Previous")) {
-          model.player.previous()
-        }
-        .keyboardShortcut(.leftArrow, modifiers: .command)
-        .disabled(model.player.currentTrack == nil)
-
-        Button(L10n.tr("Next")) {
-          model.player.next()
-        }
-        .keyboardShortcut(.rightArrow, modifiers: .command)
-        .disabled(model.player.currentTrack == nil)
-
-        Button(L10n.tr("Seek Backward 10s")) {
-          model.player.seek(by: -10)
-        }
-        .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
-        .disabled(model.player.currentTrack == nil)
-
-        Button(L10n.tr("Seek Forward 10s")) {
-          model.player.seek(by: 10)
-        }
-        .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
-        .disabled(model.player.currentTrack == nil)
-
-        Divider()
-
-        Button(L10n.tr("Volume Up")) {
-          let next = min(1.0, model.player.volume + 0.05)
-          model.player.volume = next
-          if model.player.isMuted { model.player.isMuted = false }
-          let pct = Int((model.player.volume * 100).rounded())
-          ToastManager.shared.show(
-            L10n.tr("Volume: %@", "\(pct)%"),
-            systemImage: "speaker.wave.2.fill",
-            duration: 1.5
-          )
-        }
-        .keyboardShortcut(.upArrow, modifiers: .command)
-
-        Button(L10n.tr("Volume Down")) {
-          let next = max(0.0, model.player.volume - 0.05)
-          model.player.volume = next
-          let pct = Int(((model.player.isMuted ? 0 : model.player.volume) * 100).rounded())
-          ToastManager.shared.show(
-            L10n.tr("Volume: %@", "\(pct)%"),
-            systemImage: next <= 0.001 ? "speaker.slash.fill" : "speaker.wave.1.fill",
-            duration: 1.5
-          )
-        }
-        .keyboardShortcut(.downArrow, modifiers: .command)
-
-        Button(model.player.isMuted ? L10n.tr("Unmute") : L10n.tr("Mute")) {
-          model.player.toggleMute()
-          ToastManager.shared.show(
-            model.player.isMuted ? L10n.tr("Muted") : L10n.tr("Unmuted"),
-            systemImage: model.player.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
-            duration: 1.5
-          )
-        }
-        .keyboardShortcut("m", modifiers: [.command, .shift])
-
-        Divider()
-
-        Button(L10n.tr("Shuffle")) {
-          model.player.toggleShuffle()
-        }
-        .keyboardShortcut("s", modifiers: [.command, .shift])
-
-        Button(L10n.tr("Repeat")) {
-          model.player.cycleRepeat()
-        }
-        .keyboardShortcut("r", modifiers: [.command, .shift])
-
-        Divider()
-
-        Button(L10n.tr("Open Now Playing")) {
-          model.navigation.showPlayer.toggle()
-        }
-        .keyboardShortcut("p", modifiers: [.command, .shift])
-      }
+      viewMenuCommands()
+      windowMenuCommands()
+      playbackMenuCommands()
     }
 
     WindowGroup(L10n.tr("Mini Player"), id: "mini-player") {
@@ -489,6 +420,159 @@ struct TimbreMacApp: App {
     .windowStyle(.plain)
     .defaultSize(width: 310, height: 148)
     .windowResizability(.contentSize)
+  }
+
+  @CommandsBuilder
+  private func viewMenuCommands() -> some Commands {
+    CommandGroup(after: .sidebar) {
+      Button {
+        model.desktopLyricsWindow.setLocked(!model.desktopLyricsWindow.settings.isLocked)
+      } label: {
+        Text(
+          model.desktopLyricsWindow.settings.isLocked
+            ? L10n.tr("Unlock Desktop Lyrics")
+            : L10n.tr("Lock Desktop Lyrics")
+        )
+      }
+      .keyboardShortcut("l", modifiers: [.command, .option, .shift])
+
+      Toggle(
+        isOn: Binding(
+          get: { miniPlayerAlwaysOnTop },
+          set: { newValue in
+            miniPlayerAlwaysOnTop = newValue
+            model.isMiniPlayerPinned = newValue
+            menuUpdateTrigger = UUID()
+          }
+        )
+      ) {
+        Text(L10n.tr("Pin Mini Player on Top"))
+      }
+      .id(menuUpdateTrigger)
+    }
+  }
+
+  @CommandsBuilder
+  private func windowMenuCommands() -> some Commands {
+    CommandGroup(before: .windowList) {
+      Button {
+        openWindow(id: "mini-player")
+      } label: {
+        menuItemLabel(L10n.tr("Mini Player"), systemImage: "pip.enter")
+      }
+      .keyboardShortcut("n", modifiers: [.command, .shift])
+
+      Button {
+        model.equalizerWindow.show(model: model)
+      } label: {
+        menuItemLabel(L10n.tr("Equalizer"), systemImage: "slider.vertical.3")
+      }
+      .keyboardShortcut("e", modifiers: [.command, .shift])
+
+      Button {
+        model.desktopLyricsWindow.toggle(model: model)
+      } label: {
+        menuItemLabel(L10n.tr("Desktop Lyrics"), systemImage: "quote.bubble")
+      }
+      .keyboardShortcut("d", modifiers: [.command, .shift])
+
+      Divider()
+    }
+  }
+
+  @CommandsBuilder
+  private func playbackMenuCommands() -> some Commands {
+    CommandMenu(L10n.tr("Playback")) {
+      Button(L10n.tr("Play or Pause")) {
+        model.player.togglePlayPause()
+      }
+      .keyboardShortcut("p", modifiers: .command)
+      .disabled(model.player.currentTrack == nil)
+
+      Button(L10n.tr("Previous")) {
+        model.player.previous()
+      }
+      .keyboardShortcut(.leftArrow, modifiers: .command)
+      .disabled(model.player.currentTrack == nil)
+
+      Button(L10n.tr("Next")) {
+        model.player.next()
+      }
+      .keyboardShortcut(.rightArrow, modifiers: .command)
+      .disabled(model.player.currentTrack == nil)
+
+      Button(L10n.tr("Seek Backward 10s")) {
+        model.player.seek(by: -10)
+      }
+      .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
+      .disabled(model.player.currentTrack == nil)
+
+      Button(L10n.tr("Seek Forward 10s")) {
+        model.player.seek(by: 10)
+      }
+      .keyboardShortcut(.rightArrow, modifiers: [.command, .shift])
+      .disabled(model.player.currentTrack == nil)
+
+      Divider()
+
+      Button(L10n.tr("Volume Up")) {
+        let next = min(1.0, model.player.volume + 0.05)
+        model.player.volume = next
+        if model.player.isMuted { model.player.isMuted = false }
+        let pct = Int((model.player.volume * 100).rounded())
+        ToastManager.shared.show(
+          L10n.tr("Volume: %@", "\(pct)%"),
+          systemImage: "speaker.wave.2.fill",
+          duration: 1.5
+        )
+      }
+      .keyboardShortcut(.upArrow, modifiers: .command)
+
+      Button(L10n.tr("Volume Down")) {
+        let next = max(0.0, model.player.volume - 0.05)
+        model.player.volume = next
+        let pct = Int(((model.player.isMuted ? 0 : model.player.volume) * 100).rounded())
+        ToastManager.shared.show(
+          L10n.tr("Volume: %@", "\(pct)%"),
+          systemImage: next <= 0.001 ? "speaker.slash.fill" : "speaker.wave.1.fill",
+          duration: 1.5
+        )
+      }
+      .keyboardShortcut(.downArrow, modifiers: .command)
+
+      Button(model.player.isMuted ? L10n.tr("Unmute") : L10n.tr("Mute")) {
+        model.player.toggleMute()
+        ToastManager.shared.show(
+          model.player.isMuted ? L10n.tr("Muted") : L10n.tr("Unmuted"),
+          systemImage: model.player.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill",
+          duration: 1.5
+        )
+      }
+      .keyboardShortcut("m", modifiers: [.command, .shift])
+
+      Divider()
+
+      Button(L10n.tr("Shuffle")) {
+        model.player.toggleShuffle()
+      }
+      .keyboardShortcut("s", modifiers: [.command, .shift])
+
+      Button(L10n.tr("Repeat")) {
+        model.player.cycleRepeat()
+      }
+      .keyboardShortcut("r", modifiers: [.command, .shift])
+
+      Divider()
+
+      Button(L10n.tr("Open Now Playing")) {
+        model.navigation.showPlayer.toggle()
+      }
+      .keyboardShortcut("p", modifiers: [.command, .shift])
+    }
+  }
+
+  private func menuItemLabel(_ title: String, systemImage: String) -> some View {
+    Label(title, systemImage: systemImage)
   }
 
   @MainActor

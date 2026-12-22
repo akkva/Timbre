@@ -16,6 +16,7 @@ struct CompactMiniWindowView: View {
   @Environment(\.openWindow) private var openWindow
   @Environment(\.dismiss) private var dismiss
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.colorScheme) private var colorScheme
 
   @State private var isWindowHovered = false
   @State private var isCloseHovered = false
@@ -350,7 +351,7 @@ struct CompactMiniWindowView: View {
         .frame(height: baseHeaderHeight, alignment: .top)
         .frame(maxWidth: .infinity)
         .compositingGroup()
-        .zIndex(10)
+        .zIndex(30)
 
       if isDrawerVisible {
         VStack(spacing: 0) {
@@ -365,7 +366,7 @@ struct CompactMiniWindowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .frame(height: max(effectiveDrawerHeight, 0), alignment: .top)
         .clipped()
-        .zIndex(0)
+        .zIndex(20)
       }
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -414,7 +415,7 @@ struct CompactMiniWindowView: View {
       volumeDismissTask?.cancel()
       windowAnchorController.endTransition()
     }
-    .background {
+    .background(alignment: .top) {
       playerBarLikeBackground
     }
     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -848,20 +849,8 @@ struct CompactMiniWindowView: View {
   private var playerBarLikeBackground: some View {
     let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
     if #available(macOS 26.0, *) {
-      if themeManager.isWindowTranslucent {
-        Color.clear
-          .background(.ultraThinMaterial, in: shape)
-          .opacity(max(0.55, themeManager.effectiveBackgroundOpacity))
-          .overlay {
-            shape.strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.8)
-          }
-      } else {
-        Color.clear
-          .glassEffect(.regular, in: shape)
-          .overlay {
-            shape.strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.8)
-          }
-      }
+      Color.clear
+        .glassEffect(.regular.interactive(), in: shape)
     } else {
       Color.clear
         .background(.ultraThinMaterial, in: shape)
@@ -1514,6 +1503,14 @@ private struct MiniPlayerTopAnchorWindowSync: NSViewRepresentable {
 
     func attach(to window: NSWindow) {
       controller.window = window
+      let pinned = UserDefaults.standard.bool(forKey: "miniPlayerAlwaysOnTop")
+      let targetLevel: NSWindow.Level = pinned ? .floating : .normal
+      if window.level != targetLevel {
+        window.level = targetLevel
+      }
+      window.isOpaque = false
+      window.backgroundColor = .clear
+      window.titlebarAppearsTransparent = true
       window.contentView?.autoresizingMask = [.width, .height]
       guard observedWindow !== window else { return }
       if let resizeObserver {
