@@ -29,6 +29,11 @@ struct SettingsView: View {
   @State private var relocatingRootID: UUID?
   @State private var folderImportError: String?
 
+  @State private var draftFontSize: Double?
+  @State private var isEditingFontSize = false
+  @State private var draftPanelWidth: Double?
+  @State private var isEditingPanelWidth = false
+
   var body: some View {
     if isSheet {
       NavigationStack {
@@ -126,10 +131,10 @@ struct SettingsView: View {
     @Bindable var settings = controller.settings
     let maxWidth = max(
       DesktopLyricsSettings.minWidth + 100,
-      min(
-        DesktopLyricsSettings.maxWidth,
-        NSScreen.main?.visibleFrame.width ?? DesktopLyricsSettings.maxWidth)
+      DesktopLyricsSettings.maxAllowedWidth(for: NSScreen.main)
     )
+    let displayedFontSize = draftFontSize ?? Double(DesktopLyricsSettings.sanitizeFontSize(settings.fontSize))
+    let displayedWidth = draftPanelWidth ?? Double(DesktopLyricsSettings.clampWidth(settings.panelWidth))
 
     return settingsCard(title: L10n.tr("Desktop Lyrics")) {
       Toggle(
@@ -186,11 +191,32 @@ struct SettingsView: View {
           Text(L10n.tr("Font Size"))
             .font(.subheadline.weight(.medium))
           Spacer()
-          Text("\(Int(settings.fontSize.rounded())) pt")
+          Text("\(Int(displayedFontSize.rounded())) pt")
             .font(.caption)
             .foregroundStyle(.secondary)
         }
-        Slider(value: $settings.fontSize, in: 16...54, step: 1)
+        Slider(
+          value: Binding(
+            get: { displayedFontSize },
+            set: { newValue in
+              let clamped = Double(DesktopLyricsSettings.sanitizeFontSize(CGFloat(newValue)))
+              draftFontSize = clamped
+              if !isEditingFontSize {
+                settings.fontSize = CGFloat(clamped)
+                draftFontSize = nil
+              }
+            }
+          ),
+          in: 16...54,
+          step: 1,
+          onEditingChanged: { editing in
+            isEditingFontSize = editing
+            if !editing, let pending = draftFontSize {
+              settings.fontSize = CGFloat(DesktopLyricsSettings.sanitizeFontSize(CGFloat(pending)))
+              draftFontSize = nil
+            }
+          }
+        )
       }
 
       VStack(alignment: .leading, spacing: 6) {
@@ -198,23 +224,39 @@ struct SettingsView: View {
           Text(L10n.tr("Width"))
             .font(.subheadline.weight(.medium))
           Spacer()
-          Text("\(Int(settings.panelWidth.rounded())) pt")
+          Text("\(Int(displayedWidth.rounded())) pt")
             .font(.caption)
             .foregroundStyle(.secondary)
         }
         Slider(
           value: Binding(
-            get: { settings.panelWidth },
-            set: { controller.setWidth($0) }
+            get: { min(max(displayedWidth, Double(DesktopLyricsSettings.minWidth)), Double(maxWidth)) },
+            set: { newValue in
+              let clamped = Double(DesktopLyricsSettings.clampWidth(CGFloat(newValue)))
+              draftPanelWidth = clamped
+              if !isEditingPanelWidth {
+                controller.setWidth(CGFloat(clamped))
+                draftPanelWidth = nil
+              }
+            }
           ),
-          in: DesktopLyricsSettings.minWidth...maxWidth,
-          step: 20
+          in: Double(DesktopLyricsSettings.minWidth)...Double(maxWidth),
+          step: 20,
+          onEditingChanged: { editing in
+            isEditingPanelWidth = editing
+            if !editing, let pending = draftPanelWidth {
+              controller.setWidth(CGFloat(DesktopLyricsSettings.clampWidth(CGFloat(pending))))
+              draftPanelWidth = nil
+            }
+          }
         )
       }
 
       HStack {
         Spacer()
         Button(L10n.tr("Reset Position")) {
+          draftFontSize = nil
+          draftPanelWidth = nil
           controller.resetPosition()
         }
         .buttonStyle(.bordered)
