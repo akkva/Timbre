@@ -143,6 +143,25 @@ enum LyricsAlignment: String, CaseIterable, Identifiable, Codable, Sendable {
   }
 }
 
+enum LyricsAnimationStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+  case `default`
+  case jellyWave
+  case smoothBreath
+  case springSlide
+
+  var id: String { rawValue }
+
+  @MainActor
+  var title: String {
+    switch self {
+    case .default: L10n.tr("Default")
+    case .jellyWave: L10n.tr("Jelly Wave")
+    case .smoothBreath: L10n.tr("Smooth Breath")
+    case .springSlide: L10n.tr("Spring Slide")
+    }
+  }
+}
+
 nonisolated struct AppearanceSettings: Codable, Equatable, Sendable {
   static let defaultAccentHex = "#F43F5E"
   static let lightForegroundHex = "#F5F5F7"
@@ -170,6 +189,7 @@ nonisolated struct AppearanceSettings: Codable, Equatable, Sendable {
   var backgroundImageBlur: Double
   var lyricsFontSize: LyricsFontSize
   var lyricsAlignment: LyricsAlignment
+  var lyricsAnimationStyle: LyricsAnimationStyle
 
   init(
     themeMode: AppThemeMode = .system,
@@ -186,7 +206,8 @@ nonisolated struct AppearanceSettings: Codable, Equatable, Sendable {
     sidebarOpacity: Double? = nil,
     backgroundImageBlur: Double = AppearanceSettings.defaultBackgroundImageBlur,
     lyricsFontSize: LyricsFontSize = .medium,
-    lyricsAlignment: LyricsAlignment = .leading
+    lyricsAlignment: LyricsAlignment = .leading,
+    lyricsAnimationStyle: LyricsAnimationStyle = .default
   ) {
     self.themeMode = themeMode
     self.backgroundPreset = backgroundPreset
@@ -203,6 +224,7 @@ nonisolated struct AppearanceSettings: Codable, Equatable, Sendable {
     self.backgroundImageBlur = Self.clampBackgroundImageBlur(backgroundImageBlur)
     self.lyricsFontSize = lyricsFontSize
     self.lyricsAlignment = lyricsAlignment
+    self.lyricsAnimationStyle = lyricsAnimationStyle
   }
 
   init(from decoder: Decoder) throws {
@@ -239,6 +261,9 @@ nonisolated struct AppearanceSettings: Codable, Equatable, Sendable {
       try container.decodeIfPresent(LyricsFontSize.self, forKey: .lyricsFontSize) ?? .medium
     let lyricsAlignment =
       try container.decodeIfPresent(LyricsAlignment.self, forKey: .lyricsAlignment) ?? .leading
+    let lyricsAnimationStyle =
+      try container.decodeIfPresent(LyricsAnimationStyle.self, forKey: .lyricsAnimationStyle)
+      ?? .default
 
     self.init(
       themeMode: themeMode,
@@ -255,7 +280,8 @@ nonisolated struct AppearanceSettings: Codable, Equatable, Sendable {
       sidebarOpacity: sidebarOpacity,
       backgroundImageBlur: backgroundImageBlur,
       lyricsFontSize: lyricsFontSize,
-      lyricsAlignment: lyricsAlignment
+      lyricsAlignment: lyricsAlignment,
+      lyricsAnimationStyle: lyricsAnimationStyle
     )
   }
 
@@ -863,6 +889,12 @@ final class ThemeManager {
   func setLyricsAlignment(_ alignment: LyricsAlignment) {
     guard settings.lyricsAlignment != alignment else { return }
     settings.lyricsAlignment = alignment
+    persist()
+  }
+
+  func setLyricsAnimationStyle(_ style: LyricsAnimationStyle) {
+    guard settings.lyricsAnimationStyle != style else { return }
+    settings.lyricsAnimationStyle = style
     persist()
   }
 

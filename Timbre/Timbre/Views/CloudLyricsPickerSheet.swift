@@ -22,6 +22,8 @@ private struct CloudLyricsSwitchToggleStyleModifier: ViewModifier {
 struct CloudLyricsPickerSheet: View {
   let track: Track
   let canExportSidecar: Bool
+  var preferences: LyricsPreferencesStore? = nil
+  var extensions: [CloudLyricsExtensionDescriptor] = []
   let onConfirm: (_ lyricsText: String, _ exportSidecar: Bool) throws -> Void
 
   @Environment(\.themeManager) private var themeManager
@@ -47,10 +49,14 @@ struct CloudLyricsPickerSheet: View {
   init(
     track: Track,
     canExportSidecar: Bool,
+    preferences: LyricsPreferencesStore? = nil,
+    extensions: [CloudLyricsExtensionDescriptor] = [],
     onConfirm: @escaping (_ lyricsText: String, _ exportSidecar: Bool) throws -> Void
   ) {
     self.track = track
     self.canExportSidecar = canExportSidecar
+    self.preferences = preferences
+    self.extensions = extensions
     self.onConfirm = onConfirm
     let cleanedArtist =
       (track.artist == "Unknown Artist" || track.artist == L10n.tr("Unknown Artist"))
@@ -61,10 +67,33 @@ struct CloudLyricsPickerSheet: View {
   }
 
   private var sourceOptions: [CloudLyricsSourceOption] {
-    CloudLyricsService.sourceOptions(
-      extensions: [],
+    let all = CloudLyricsService.sourceOptions(
+      extensions: extensions,
       autoLabel: L10n.tr("Auto")
     )
+    guard let preferences else { return all }
+
+    let orderedIDs = preferences.enabledProviderIDsInOrder()
+    let rankByID = Dictionary(
+      uniqueKeysWithValues: orderedIDs.enumerated().map { ($1, $0) }
+    )
+    let enabledSet = Set(orderedIDs)
+
+    let autoOption = all.first { $0.selection == .auto }
+    let filteredProviders = all.filter { option in
+      guard option.selection != .auto else { return false }
+      guard let providerID = option.selection.providerID else { return true }
+      return enabledSet.contains(providerID)
+    }.sorted { lhs, rhs in
+      let lRank = lhs.selection.providerID.flatMap { rankByID[$0] } ?? Int.max
+      let rRank = rhs.selection.providerID.flatMap { rankByID[$0] } ?? Int.max
+      return lRank < rRank
+    }
+
+    if let autoOption {
+      return [autoOption] + filteredProviders
+    }
+    return filteredProviders
   }
 
   private var effectiveSelectedSource: CloudLyricsSourceSelection {
@@ -72,7 +101,7 @@ struct CloudLyricsPickerSheet: View {
     if options.contains(where: { $0.selection == selectedSource }) {
       return selectedSource
     }
-    return options.first?.selection ?? .lrclib
+    return options.first?.selection ?? .auto
   }
 
   private var selectedCandidate: CloudLyricsCandidate? {
@@ -483,21 +512,24 @@ struct CloudLyricsPickerSheet: View {
     searchError = nil
     partialFailures = []
     let currentSource = effectiveSelectedSource
+    let searchPrefs = preferences?.searchPreferences(extensions: extensions) ?? .init()
 
     do {
       let response = try await lyricsService.search(
         query: query,
         source: currentSource,
-        activeExtensions: []
+        activeExtensions: extensions,
+        preferences: searchPrefs
       )
       guard !Task.isCancelled else { return }
-      candidates = response.candidates
+      let sortedCandidates = orderedCandidates(response.candidates)
+      candidates = sortedCandidates
       partialFailures = response.failures
-      if let currentID = selectedID, candidates.contains(where: { $0.id == currentID }) {
+      if let currentID = selectedID, sortedCandidates.contains(where: { $0.id == currentID }) {
         selectedID = currentID
         refreshPreviewCache(forID: currentID)
       } else {
-        let firstID = candidates.first?.id
+        let firstID = sortedCandidates.first?.id
         selectedID = firstID
         refreshPreviewCache(forID: firstID)
       }
@@ -512,6 +544,19 @@ struct CloudLyricsPickerSheet: View {
       searchError = error.localizedDescription
       isSearching = false
     }
+  }
+
+  private func orderedCandidates(_ raw: [CloudLyricsCandidate]) -> [CloudLyricsCandidate] {
+    guard effectiveSelectedSource == .auto, let preferences else { return raw }
+    let priorityByID = Dictionary(
+      uniqueKeysWithValues: preferences.sources.enumerated().map { ($1.id, $0) }
+    )
+    return raw.enumerated().sorted { lhs, rhs in
+      let lRank = priorityByID[lhs.element.providerID] ?? Int.max
+      let rRank = priorityByID[rhs.element.providerID] ?? Int.max
+      if lRank != rRank { return lRank < rRank }
+      return lhs.offset < rhs.offset
+    }.map(\.element)
   }
 
   private func refreshPreviewCache(forID targetID: String?) {

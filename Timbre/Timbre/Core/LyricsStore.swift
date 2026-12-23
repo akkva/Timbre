@@ -46,11 +46,13 @@ struct LyricsStore: Sendable {
     fileURL: URL?,
     embedded: String?,
     trackTitle: String? = nil,
-    trackArtist: String? = nil
+    trackArtist: String? = nil,
+    allowLocalSources: Bool = true
   ) -> (Lyrics, LyricsSource)? {
     if let imported = existingImportedURL(trackID), let lyrics = read(imported) {
       return (lyrics, .imported)
     }
+    guard allowLocalSources else { return nil }
     if let fileURL {
       let base = fileURL.deletingPathExtension()
       var exactURLs: Set<URL> = []

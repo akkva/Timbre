@@ -52,7 +52,8 @@ struct CloudLyricsService: Sendable {
   func search(
     query: CloudLyricsQuery,
     source: CloudLyricsSourceSelection,
-    activeExtensions: [CloudLyricsExtensionDescriptor]
+    activeExtensions: [CloudLyricsExtensionDescriptor],
+    preferences: CloudLyricsSearchPreferences = .init()
   ) async throws -> CloudLyricsSearchResponse {
     guard !query.isEmpty else {
       throw CloudLyricsError.emptyQuery
@@ -81,22 +82,35 @@ struct CloudLyricsService: Sendable {
         throw CloudLyricsError.providerUnavailable(id)
       }
       let raw = try await extensionSearch(extDescriptor.id, query)
-      let ranked = CloudLyricsScorer.rankAndDeduplicate(raw, for: query)
+      let ranked = CloudLyricsScorer.rankAndDeduplicate(
+        raw,
+        for: query,
+        preferSyllableSynced: preferences.preferSyllableSynced,
+        priorityRanks: preferences.rankByProviderID
+      )
       return CloudLyricsSearchResponse(candidates: ranked, failures: [])
 
     case .auto:
-      return try await searchAllSources(query: query, activeExtensions: activeExtensions)
+      return try await searchAllSources(
+        query: query,
+        activeExtensions: activeExtensions,
+        preferences: preferences
+      )
     }
   }
 
   private func searchAllSources(
     query: CloudLyricsQuery,
-    activeExtensions: [CloudLyricsExtensionDescriptor]
+    activeExtensions: [CloudLyricsExtensionDescriptor],
+    preferences: CloudLyricsSearchPreferences
   ) async throws -> CloudLyricsSearchResponse {
     enum TaskOutcome: Sendable {
       case success([CloudLyricsCandidate])
       case failure(CloudLyricsSourceFailure)
     }
+
+    let enabledSet: Set<String>? = preferences.enabledProviderIDsInOrder.map(Set.init)
+    let isEnabled: (String) -> Bool = { id in enabledSet?.contains(id) ?? true }
 
     let lrclibClient = self.lrclib
     let kugouClient = self.kugou
@@ -104,67 +118,79 @@ struct CloudLyricsService: Sendable {
     let qqmusicClient = self.qqmusic
     let extSearcher = self.extensionSearch
 
-    var totalSources = 4
+    var totalSources = 0
     var successCount = 0
     var allCandidates: [CloudLyricsCandidate] = []
     var failures: [CloudLyricsSourceFailure] = []
     var firstError: CloudLyricsError?
 
     await withTaskGroup(of: TaskOutcome.self) { group in
-      group.addTask {
-        do {
-          return .success(try await lrclibClient.search(query: query))
-        } catch {
-          return .failure(
-            CloudLyricsSourceFailure(
-              providerID: CloudLyricsProviderID.lrclib,
-              sourceName: "LRCLIB",
-              message: error.localizedDescription
-            ))
+      if isEnabled(CloudLyricsProviderID.lrclib) {
+        totalSources += 1
+        group.addTask {
+          do {
+            return .success(try await lrclibClient.search(query: query))
+          } catch {
+            return .failure(
+              CloudLyricsSourceFailure(
+                providerID: CloudLyricsProviderID.lrclib,
+                sourceName: "LRCLIB",
+                message: error.localizedDescription
+              ))
+          }
         }
       }
 
-      group.addTask {
-        do {
-          return .success(try await kugouClient.search(query: query))
-        } catch {
-          return .failure(
-            CloudLyricsSourceFailure(
-              providerID: CloudLyricsProviderID.kugou,
-              sourceName: "Kugou",
-              message: error.localizedDescription
-            ))
+      if isEnabled(CloudLyricsProviderID.kugou) {
+        totalSources += 1
+        group.addTask {
+          do {
+            return .success(try await kugouClient.search(query: query))
+          } catch {
+            return .failure(
+              CloudLyricsSourceFailure(
+                providerID: CloudLyricsProviderID.kugou,
+                sourceName: "Kugou",
+                message: error.localizedDescription
+              ))
+          }
         }
       }
 
-      group.addTask {
-        do {
-          return .success(try await neteaseClient.search(query: query))
-        } catch {
-          return .failure(
-            CloudLyricsSourceFailure(
-              providerID: CloudLyricsProviderID.netease,
-              sourceName: "NetEase",
-              message: error.localizedDescription
-            ))
+      if isEnabled(CloudLyricsProviderID.netease) {
+        totalSources += 1
+        group.addTask {
+          do {
+            return .success(try await neteaseClient.search(query: query))
+          } catch {
+            return .failure(
+              CloudLyricsSourceFailure(
+                providerID: CloudLyricsProviderID.netease,
+                sourceName: "NetEase",
+                message: error.localizedDescription
+              ))
+          }
         }
       }
 
-      group.addTask {
-        do {
-          return .success(try await qqmusicClient.search(query: query))
-        } catch {
-          return .failure(
-            CloudLyricsSourceFailure(
-              providerID: CloudLyricsProviderID.qqmusic,
-              sourceName: "QQMusic",
-              message: error.localizedDescription
-            ))
+      if isEnabled(CloudLyricsProviderID.qqmusic) {
+        totalSources += 1
+        group.addTask {
+          do {
+            return .success(try await qqmusicClient.search(query: query))
+          } catch {
+            return .failure(
+              CloudLyricsSourceFailure(
+                providerID: CloudLyricsProviderID.qqmusic,
+                sourceName: "QQMusic",
+                message: error.localizedDescription
+              ))
+          }
         }
       }
 
       if let extSearcher {
-        for ext in activeExtensions {
+        for ext in activeExtensions where isEnabled("ext.\(ext.id)") {
           totalSources += 1
           group.addTask {
             do {
@@ -195,12 +221,21 @@ struct CloudLyricsService: Sendable {
       }
     }
 
+    guard totalSources > 0 else {
+      return CloudLyricsSearchResponse(candidates: [], failures: [])
+    }
+
     if successCount == 0, totalSources > 0, let firstError {
       throw firstError
     }
 
     let enriched = Self.attachFallbackTranslations(to: allCandidates)
-    let ranked = CloudLyricsScorer.rankAndDeduplicate(enriched, for: query)
+    let ranked = CloudLyricsScorer.rankAndDeduplicate(
+      enriched,
+      for: query,
+      preferSyllableSynced: preferences.preferSyllableSynced,
+      priorityRanks: preferences.rankByProviderID
+    )
     return CloudLyricsSearchResponse(candidates: ranked, failures: failures)
   }
 

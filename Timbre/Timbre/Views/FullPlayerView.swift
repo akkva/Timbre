@@ -187,9 +187,11 @@ enum PlayerPaletteCache {
     return blurred
   }
 
-  nonisolated private static func applyGaussianBlur(to image: NSImage, radius: CGFloat) -> NSImage? {
+  nonisolated private static func applyGaussianBlur(to image: NSImage, radius: CGFloat) -> NSImage?
+  {
     guard let tiff = image.tiffRepresentation,
-          let ciImage = CIImage(data: tiff) else { return nil }
+      let ciImage = CIImage(data: tiff)
+    else { return nil }
     let filter = CIFilter(name: "CIGaussianBlur")
     filter?.setValue(ciImage, forKey: kCIInputImageKey)
     filter?.setValue(radius, forKey: kCIInputRadiusKey)
@@ -491,7 +493,7 @@ struct FullPlayerView: View {
       .padding(.horizontal, 20)
 
       ZStack {
-        LyricsView(embedded: true)
+        LyricsView(embedded: true, allowsHoverTranslationToggle: true)
           .background(Color.clear)
           .opacity(sidePane == .lyrics ? 1 : 0)
           .offset(x: reduceMotion ? 0 : (sidePane == .lyrics ? 0 : -TimbreMotion.peerSlideOffset))
@@ -1183,7 +1185,8 @@ private struct ArtworkBlurredGradientBackdrop: View {
     _palette = State(initialValue: initialPalette)
     if let initialArtwork {
       _backdropImage = State(
-        initialValue: PlayerPaletteCache.blurredBackdropImage(forKey: nil, artwork: initialArtwork, radius: 28))
+        initialValue: PlayerPaletteCache.blurredBackdropImage(
+          forKey: nil, artwork: initialArtwork, radius: 28))
     } else {
       _backdropImage = State(initialValue: nil)
     }

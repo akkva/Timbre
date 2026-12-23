@@ -22,12 +22,14 @@ struct SettingsView: View {
   @Environment(\.desktopLyricsToggleHandler) private var desktopLyricsToggleHandler
   @Environment(DeleteItemPrompt.self) private var deletePrompt
   @Environment(\.updateManager) private var updateManager
+  @Environment(\.appNavigation) private var navigation
   @Environment(\.dismiss) private var dismiss
   @Environment(\.colorScheme) private var colorScheme
 
   @State private var showFolderImporter = false
   @State private var relocatingRootID: UUID?
   @State private var folderImportError: String?
+  @State private var lyricsPreferences = LyricsPreferencesStore()
 
   @State private var draftFontSize: Double?
   @State private var isEditingFontSize = false
@@ -55,9 +57,7 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: 20) {
         librarySectionCard
         appearanceSectionCard
-        if let controller = desktopLyricsController {
-          desktopLyricsSectionCard(controller: controller)
-        }
+        lyricsSectionCard
         artistSplittingSectionCard
         aboutSectionCard
         Spacer(minLength: 0)
@@ -110,6 +110,198 @@ struct SettingsView: View {
 
   // MARK: - Sections
 
+  private var lyricsSectionCard: some View {
+    @Bindable var navigation = navigation
+    return settingsCard(title: L10n.tr("Lyrics")) {
+      Button {
+        navigation.isLyricsSourcesPresented = true
+      } label: {
+        HStack {
+          Label(L10n.tr("Lyrics Sources"), systemImage: "quote.bubble")
+          Spacer()
+          Image(systemName: "chevron.right")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.tertiary)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .navigationDestination(isPresented: $navigation.isLyricsSourcesPresented) {
+        LyricsSettingsView(
+          preferences: lyricsPreferences,
+          extensions: []
+        )
+        .environment(\.languageManager, languageManager)
+        .environment(\.locale, languageManager.effectiveLocale)
+        .applyTheme(themeManager)
+      }
+
+      AppDivider(preset: .section())
+
+      VStack(alignment: .leading, spacing: 6) {
+        Text(L10n.tr("Lyrics Animation"))
+          .font(.subheadline.weight(.medium))
+        Picker(L10n.tr("Lyrics Animation"), selection: lyricsAnimationBinding) {
+          ForEach(LyricsAnimationStyle.allCases) { style in
+            Text(style.title).tag(style)
+          }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+      }
+
+      if let controller = desktopLyricsController {
+        AppDivider(preset: .section())
+        desktopLyricsContent(controller: controller)
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func desktopLyricsContent(controller: DesktopLyricsWindowController) -> some View {
+    @Bindable var settings = controller.settings
+    let maxWidth = max(
+      DesktopLyricsSettings.minWidth + 100,
+      DesktopLyricsSettings.maxAllowedWidth(for: NSScreen.main)
+    )
+    let displayedFontSize =
+      draftFontSize ?? Double(DesktopLyricsSettings.sanitizeFontSize(settings.fontSize))
+    let displayedWidth =
+      draftPanelWidth ?? Double(DesktopLyricsSettings.clampWidth(settings.panelWidth))
+
+    Text(L10n.tr("Desktop Lyrics"))
+      .font(.subheadline.weight(.semibold))
+      .foregroundStyle(.secondary)
+
+    Toggle(
+      L10n.tr("Show Desktop Lyrics"),
+      isOn: Binding(
+        get: { settings.isVisible },
+        set: { visible in
+          desktopLyricsToggleHandler?(visible)
+        }
+      )
+    )
+
+    Toggle(
+      L10n.tr("Lock Mouse Click-Through"),
+      isOn: Binding(
+        get: { settings.isLocked },
+        set: { locked in
+          controller.setLocked(locked)
+        }
+      )
+    )
+
+    Toggle(
+      L10n.tr("Show Next Line / Translation"),
+      isOn: $settings.showTranslation
+    )
+
+    VStack(alignment: .leading, spacing: 6) {
+      Text(L10n.tr("Alignment"))
+        .font(.subheadline.weight(.medium))
+      Picker(L10n.tr("Alignment"), selection: $settings.alignment) {
+        ForEach(DesktopLyricsAlignment.allCases) { align in
+          Text(align.title).tag(align)
+        }
+      }
+      .labelsHidden()
+      .pickerStyle(.segmented)
+    }
+
+    VStack(alignment: .leading, spacing: 6) {
+      Text(L10n.tr("Animation"))
+        .font(.subheadline.weight(.medium))
+      Picker(L10n.tr("Animation"), selection: $settings.animation) {
+        ForEach(DesktopLyricsAnimation.allCases) { anim in
+          Text(anim.title).tag(anim)
+        }
+      }
+      .labelsHidden()
+      .pickerStyle(.menu)
+    }
+
+    VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Text(L10n.tr("Font Size"))
+          .font(.subheadline.weight(.medium))
+        Spacer()
+        Text("\(Int(displayedFontSize.rounded())) pt")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+      Slider(
+        value: Binding(
+          get: { displayedFontSize },
+          set: { newValue in
+            let clamped = Double(DesktopLyricsSettings.sanitizeFontSize(CGFloat(newValue)))
+            draftFontSize = clamped
+            if !isEditingFontSize {
+              settings.fontSize = CGFloat(clamped)
+              draftFontSize = nil
+            }
+          }
+        ),
+        in: 16...54,
+        step: 1,
+        onEditingChanged: { editing in
+          isEditingFontSize = editing
+          if !editing, let pending = draftFontSize {
+            settings.fontSize = CGFloat(DesktopLyricsSettings.sanitizeFontSize(CGFloat(pending)))
+            draftFontSize = nil
+          }
+        }
+      )
+    }
+
+    VStack(alignment: .leading, spacing: 6) {
+      HStack {
+        Text(L10n.tr("Width"))
+          .font(.subheadline.weight(.medium))
+        Spacer()
+        Text("\(Int(displayedWidth.rounded())) pt")
+          .font(.caption)
+          .foregroundStyle(.secondary)
+      }
+      Slider(
+        value: Binding(
+          get: {
+            min(max(displayedWidth, Double(DesktopLyricsSettings.minWidth)), Double(maxWidth))
+          },
+          set: { newValue in
+            let clamped = Double(DesktopLyricsSettings.clampWidth(CGFloat(newValue)))
+            draftPanelWidth = clamped
+            if !isEditingPanelWidth {
+              controller.setWidth(CGFloat(clamped))
+              draftPanelWidth = nil
+            }
+          }
+        ),
+        in: Double(DesktopLyricsSettings.minWidth)...Double(maxWidth),
+        step: 20,
+        onEditingChanged: { editing in
+          isEditingPanelWidth = editing
+          if !editing, let pending = draftPanelWidth {
+            controller.setWidth(CGFloat(DesktopLyricsSettings.clampWidth(CGFloat(pending))))
+            draftPanelWidth = nil
+          }
+        }
+      )
+    }
+
+    HStack {
+      Spacer()
+      Button(L10n.tr("Reset Position")) {
+        draftFontSize = nil
+        draftPanelWidth = nil
+        controller.resetPosition()
+      }
+      .buttonStyle(.bordered)
+      .controlSize(.small)
+    }
+  }
+
   private var appearanceSectionCard: some View {
     settingsCard(title: L10n.tr("Appearance")) {
       VStack(alignment: .leading, spacing: 10) {
@@ -123,148 +315,6 @@ struct SettingsView: View {
           title: L10n.tr("Custom Accent Color"),
           hex: customAccentHexBinding
         )
-      }
-    }
-  }
-
-  private func desktopLyricsSectionCard(controller: DesktopLyricsWindowController) -> some View {
-    @Bindable var settings = controller.settings
-    let maxWidth = max(
-      DesktopLyricsSettings.minWidth + 100,
-      DesktopLyricsSettings.maxAllowedWidth(for: NSScreen.main)
-    )
-    let displayedFontSize =
-      draftFontSize ?? Double(DesktopLyricsSettings.sanitizeFontSize(settings.fontSize))
-    let displayedWidth =
-      draftPanelWidth ?? Double(DesktopLyricsSettings.clampWidth(settings.panelWidth))
-
-    return settingsCard(title: L10n.tr("Desktop Lyrics")) {
-      Toggle(
-        L10n.tr("Show Desktop Lyrics"),
-        isOn: Binding(
-          get: { settings.isVisible },
-          set: { visible in
-            desktopLyricsToggleHandler?(visible)
-          }
-        )
-      )
-
-      Toggle(
-        L10n.tr("Lock Mouse Click-Through"),
-        isOn: Binding(
-          get: { settings.isLocked },
-          set: { locked in
-            controller.setLocked(locked)
-          }
-        )
-      )
-
-      Toggle(
-        L10n.tr("Show Next Line / Translation"),
-        isOn: $settings.showTranslation
-      )
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text(L10n.tr("Alignment"))
-          .font(.subheadline.weight(.medium))
-        Picker(L10n.tr("Alignment"), selection: $settings.alignment) {
-          ForEach(DesktopLyricsAlignment.allCases) { align in
-            Text(align.title).tag(align)
-          }
-        }
-        .labelsHidden()
-        .pickerStyle(.segmented)
-      }
-
-      VStack(alignment: .leading, spacing: 6) {
-        Text(L10n.tr("Animation"))
-          .font(.subheadline.weight(.medium))
-        Picker(L10n.tr("Animation"), selection: $settings.animation) {
-          ForEach(DesktopLyricsAnimation.allCases) { anim in
-            Text(anim.title).tag(anim)
-          }
-        }
-        .labelsHidden()
-        .pickerStyle(.menu)
-      }
-
-      VStack(alignment: .leading, spacing: 6) {
-        HStack {
-          Text(L10n.tr("Font Size"))
-            .font(.subheadline.weight(.medium))
-          Spacer()
-          Text("\(Int(displayedFontSize.rounded())) pt")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        Slider(
-          value: Binding(
-            get: { displayedFontSize },
-            set: { newValue in
-              let clamped = Double(DesktopLyricsSettings.sanitizeFontSize(CGFloat(newValue)))
-              draftFontSize = clamped
-              if !isEditingFontSize {
-                settings.fontSize = CGFloat(clamped)
-                draftFontSize = nil
-              }
-            }
-          ),
-          in: 16...54,
-          step: 1,
-          onEditingChanged: { editing in
-            isEditingFontSize = editing
-            if !editing, let pending = draftFontSize {
-              settings.fontSize = CGFloat(DesktopLyricsSettings.sanitizeFontSize(CGFloat(pending)))
-              draftFontSize = nil
-            }
-          }
-        )
-      }
-
-      VStack(alignment: .leading, spacing: 6) {
-        HStack {
-          Text(L10n.tr("Width"))
-            .font(.subheadline.weight(.medium))
-          Spacer()
-          Text("\(Int(displayedWidth.rounded())) pt")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-        Slider(
-          value: Binding(
-            get: {
-              min(max(displayedWidth, Double(DesktopLyricsSettings.minWidth)), Double(maxWidth))
-            },
-            set: { newValue in
-              let clamped = Double(DesktopLyricsSettings.clampWidth(CGFloat(newValue)))
-              draftPanelWidth = clamped
-              if !isEditingPanelWidth {
-                controller.setWidth(CGFloat(clamped))
-                draftPanelWidth = nil
-              }
-            }
-          ),
-          in: Double(DesktopLyricsSettings.minWidth)...Double(maxWidth),
-          step: 20,
-          onEditingChanged: { editing in
-            isEditingPanelWidth = editing
-            if !editing, let pending = draftPanelWidth {
-              controller.setWidth(CGFloat(DesktopLyricsSettings.clampWidth(CGFloat(pending))))
-              draftPanelWidth = nil
-            }
-          }
-        )
-      }
-
-      HStack {
-        Spacer()
-        Button(L10n.tr("Reset Position")) {
-          draftFontSize = nil
-          draftPanelWidth = nil
-          controller.resetPosition()
-        }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
       }
     }
   }
@@ -577,8 +627,6 @@ struct SettingsView: View {
   private func settingsCard<Content: View>(title: String, @ViewBuilder content: () -> Content)
     -> some View
   {
-    let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-
     VStack(alignment: .leading, spacing: 8) {
       Text(title)
         .font(.headline)
@@ -600,6 +648,13 @@ struct SettingsView: View {
   }
 
   // MARK: - Helpers
+
+  private var lyricsAnimationBinding: Binding<LyricsAnimationStyle> {
+    Binding(
+      get: { themeManager.settings.lyricsAnimationStyle },
+      set: { themeManager.setLyricsAnimationStyle($0) }
+    )
+  }
 
   private var artistSplitEnabledBinding: Binding<Bool> {
     Binding(

@@ -29,6 +29,7 @@ final class AppNavigation {
     }
   }
   var sidebarDetailPath = NavigationPath()
+  var isLyricsSourcesPresented = false
   var sidePanel: SidePanel? {
     get {
       access(keyPath: \.sidePanel)
@@ -74,15 +75,20 @@ final class AppNavigation {
     self.storedSidePanel = initialPanel
   }
 
+  func resetSidebarDetailPath() {
+    isLyricsSourcesPresented = false
+    if !sidebarDetailPath.isEmpty {
+      sidebarDetailPath = NavigationPath()
+    }
+  }
+
   func selectSidebar(_ item: SidebarItem) {
     if sidebarSelection == item {
-      if !sidebarDetailPath.isEmpty {
-        sidebarDetailPath = NavigationPath()
-      }
+      resetSidebarDetailPath()
       return
     }
     clearEmptySearchPresentationIfLeavingSongs()
-    sidebarDetailPath = NavigationPath()
+    resetSidebarDetailPath()
     sidebarSelection = item
   }
 
@@ -92,6 +98,7 @@ final class AppNavigation {
 
   func navigateToAlbum(_ album: LibraryStore.Album) {
     clearEmptySearchPresentationIfLeavingSongs()
+    isLyricsSourcesPresented = false
     showPlayer = false
     selectedTab = .library
     librarySection = .albums
@@ -106,6 +113,7 @@ final class AppNavigation {
 
   func navigateToArtist(_ artist: String) {
     clearEmptySearchPresentationIfLeavingSongs()
+    isLyricsSourcesPresented = false
     showPlayer = false
     selectedTab = .library
     librarySection = .artists
@@ -120,6 +128,7 @@ final class AppNavigation {
 
   func navigateToPlaylist(_ ref: PlaylistRef) {
     clearEmptySearchPresentationIfLeavingSongs()
+    isLyricsSourcesPresented = false
     showPlayer = false
     selectedTab = .library
     librarySection = .playlists
@@ -210,6 +219,7 @@ final class AppNavigation {
   }
 
   func openSearchFocus() {
+    isLyricsSourcesPresented = false
     selectedTab = .library
     librarySection = .songs
     libraryPath = NavigationPath()
@@ -223,6 +233,7 @@ final class AppNavigation {
   func openSearch(query: String, field: SearchField) {
     let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
+    isLyricsSourcesPresented = false
     searchField = field
     searchQuery = trimmed
     selectedTab = .library

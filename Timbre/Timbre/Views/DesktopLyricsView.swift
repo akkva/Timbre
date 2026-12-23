@@ -10,9 +10,12 @@ struct DesktopLyricsView: View {
   @Environment(\.lyricsStore) private var store
   @Environment(\.themeManager) private var themeManager
 
+  @State private var lyricsPreferences = LyricsPreferencesStore()
   @State private var lyrics: Lyrics?
   @State private var revision = 0
   @State private var isHovering = false
+  @State private var autoSearchedTrackIDs: Set<String> = []
+  @State private var autoSearchTask: Task<Void, Never>?
 
   private var showControls: Bool {
     settings.isLocked ? settings.isHoveringWhenLocked : isHovering
@@ -195,28 +198,108 @@ struct DesktopLyricsView: View {
     .task(id: "\(player.currentTrack?.id ?? "")#\(revision)") {
       await reloadLyrics()
     }
+    .onDisappear {
+      autoSearchTask?.cancel()
+    }
     .onReceive(NotificationCenter.default.publisher(for: .timbreLyricsDidChange)) { note in
       let changedID = note.object as? String
       if changedID == nil || changedID == player.currentTrack?.id {
+        if let changedID {
+          autoSearchedTrackIDs.remove(changedID)
+        } else {
+          autoSearchedTrackIDs.removeAll()
+          lyricsPreferences.reload()
+        }
         revision += 1
       }
     }
   }
 
   private func reloadLyrics() async {
+    autoSearchTask?.cancel()
+
     guard let track = player.currentTrack else {
       lyrics = nil
       return
     }
+
+    let enabledCloudIDs = lyricsPreferences.enabledProviderIDsInOrder()
+    let bypassLocalForAutoSearch = lyricsPreferences.autoSearchLyrics && !enabledCloudIDs.isEmpty
+
+    if bypassLocalForAutoSearch {
+      if let cached = store.lyrics(
+        trackID: track.id,
+        fileURL: nil,
+        embedded: nil,
+        trackTitle: track.title,
+        trackArtist: track.artist,
+        allowLocalSources: false
+      ) {
+        lyrics = cached.0
+        return
+      }
+
+      guard !autoSearchedTrackIDs.contains(track.id) else { return }
+      autoSearchedTrackIDs.insert(track.id)
+
+      let prefs = lyricsPreferences.searchPreferences(extensions: [])
+      let targetTrack = track
+      autoSearchTask = Task { @MainActor in
+        let cleanedArtist =
+          (targetTrack.artist == "Unknown Artist"
+            || targetTrack.artist == L10n.tr("Unknown Artist"))
+          ? "" : targetTrack.artist
+        let query = CloudLyricsQuery(
+          title: targetTrack.title,
+          artist: cleanedArtist,
+          album: targetTrack.album.isEmpty || targetTrack.album == "Unknown Album"
+            ? nil : targetTrack.album,
+          durationSec: targetTrack.duration > 0 ? targetTrack.duration : nil
+        )
+        guard !query.isEmpty else { return }
+        let service = CloudLyricsService()
+        guard
+          let response = try? await service.search(
+            query: query,
+            source: .auto,
+            activeExtensions: [],
+            preferences: prefs
+          )
+        else { return }
+        guard !Task.isCancelled, player.currentTrack?.id == targetTrack.id else { return }
+        guard let best = response.candidates.first else { return }
+        let text = best.formattedText(includeTranslation: true)
+        guard !text.isEmpty else { return }
+        try? store.saveImportedLyrics(text: text, trackID: targetTrack.id)
+        if let saved = store.lyrics(
+          trackID: targetTrack.id,
+          fileURL: nil,
+          embedded: nil,
+          trackTitle: targetTrack.title,
+          trackArtist: targetTrack.artist,
+          allowLocalSources: false
+        ) {
+          lyrics = saved.0
+        }
+        NotificationCenter.default.post(name: .timbreLyricsDidChange, object: targetTrack.id)
+        if player.currentTrack?.id == targetTrack.id {
+          revision += 1
+        }
+      }
+      return
+    }
+
     let embedded = await library.embeddedLyrics(for: track)
     guard track.id == player.currentTrack?.id else { return }
+    let allowLocal = lyricsPreferences.isEnabled(.localFile)
     lyrics =
       store.lyrics(
         trackID: track.id,
         fileURL: library.url(for: track),
         embedded: embedded,
         trackTitle: track.title,
-        trackArtist: track.artist
+        trackArtist: track.artist,
+        allowLocalSources: allowLocal
       )?.0
   }
 }

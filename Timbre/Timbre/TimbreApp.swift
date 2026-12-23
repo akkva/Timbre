@@ -117,7 +117,6 @@ final class EqualizerWindowController: NSObject, NSWindowDelegate {
   }
 }
 
-
 struct MainWindowAccessor: NSViewRepresentable {
   let onResolve: (NSWindow) -> Void
 

@@ -43,6 +43,18 @@ struct CloudLyricsSourceOption: Identifiable, Equatable, Hashable, Sendable {
   }
 }
 
+struct CloudLyricsSearchPreferences: Equatable, Sendable {
+  var preferSyllableSynced: Bool = true
+  var enabledProviderIDsInOrder: [String]? = nil
+
+  var rankByProviderID: [String: Int] {
+    guard let enabledProviderIDsInOrder else { return [:] }
+    return Dictionary(
+      uniqueKeysWithValues: enabledProviderIDsInOrder.enumerated().map { ($1, $0) }
+    )
+  }
+}
+
 struct CloudLyricsQuery: Equatable, Sendable {
   var title: String
   var artist: String
@@ -317,7 +329,13 @@ enum CloudLyricsFormatter {
 }
 
 enum CloudLyricsScorer {
-  static func score(candidate: CloudLyricsCandidate, against query: CloudLyricsQuery) -> Double {
+  static func score(
+    candidate: CloudLyricsCandidate,
+    against query: CloudLyricsQuery,
+    preferSyllableSynced: Bool = true,
+    priorityRank: Int? = nil,
+    totalRankedSources: Int = 0
+  ) -> Double {
     var total: Double = 0
     let queryTitle = query.trimmedTitle
     let queryArtist = query.trimmedArtist
@@ -353,11 +371,15 @@ enum CloudLyricsScorer {
     }
 
     if candidate.isSyllableSynced {
-      total += 25
+      total += preferSyllableSynced ? 25 : 0
     } else if candidate.isTimed {
       total += 15
     } else if candidate.isInstrumental {
       total -= 6
+    }
+
+    if let priorityRank, totalRankedSources > 0 {
+      total += Double(max(0, totalRankedSources - priorityRank)) * 2.0
     }
 
     return total
@@ -365,7 +387,9 @@ enum CloudLyricsScorer {
 
   static func rankAndDeduplicate(
     _ candidates: [CloudLyricsCandidate],
-    for query: CloudLyricsQuery
+    for query: CloudLyricsQuery,
+    preferSyllableSynced: Bool = true,
+    priorityRanks: [String: Int] = [:]
   ) -> [CloudLyricsCandidate] {
     var seen: Set<String> = []
     let filtered = candidates.filter { candidate in
@@ -380,16 +404,29 @@ enum CloudLyricsScorer {
       return seen.insert(dedupKey).inserted
     }
 
+    let totalRankedSources = priorityRanks.count
     return
       filtered
       .enumerated()
       .sorted { lhs, rhs in
-        let sl = score(candidate: lhs.element, against: query)
-        let sr = score(candidate: rhs.element, against: query)
+        let sl = score(
+          candidate: lhs.element,
+          against: query,
+          preferSyllableSynced: preferSyllableSynced,
+          priorityRank: priorityRanks[lhs.element.providerID],
+          totalRankedSources: totalRankedSources
+        )
+        let sr = score(
+          candidate: rhs.element,
+          against: query,
+          preferSyllableSynced: preferSyllableSynced,
+          priorityRank: priorityRanks[rhs.element.providerID],
+          totalRankedSources: totalRankedSources
+        )
         if abs(sl - sr) > 0.001 {
           return sl > sr
         }
-        if lhs.element.isSyllableSynced != rhs.element.isSyllableSynced {
+        if preferSyllableSynced && lhs.element.isSyllableSynced != rhs.element.isSyllableSynced {
           return lhs.element.isSyllableSynced && !rhs.element.isSyllableSynced
         }
         if lhs.element.isTimed != rhs.element.isTimed {

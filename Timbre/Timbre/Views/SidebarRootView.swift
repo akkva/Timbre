@@ -48,6 +48,7 @@ struct SidebarRootView: View {
   @Environment(\.toastManager) private var toastManager
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.updateManager) private var updateManager
+  @State private var lyricsPreferences = LyricsPreferencesStore()
   @State private var columnVisibility: NavigationSplitViewVisibility
   @State private var rootWidth: CGFloat
   @State private var didAutoHideSidebarForInspector: Bool
@@ -57,6 +58,7 @@ struct SidebarRootView: View {
   @State private var renamingPlaylist: Playlist?
   @State private var isDropTargeted = false
   @State private var detailBounds = DetailHorizontalBounds()
+  @State private var detailStackResetID = UUID()
 
   init(
     initialWindowWidth: CGFloat = 0,
@@ -152,6 +154,7 @@ struct SidebarRootView: View {
       }
       lastValidSelection = newValue
       if oldValue != newValue {
+        resetDetailNavigationStack()
         if oldValue == .songs
           && navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
@@ -164,6 +167,11 @@ struct SidebarRootView: View {
         navigation.selectSidebar(.playlists)
       }
     }
+  }
+
+  private func resetDetailNavigationStack() {
+    navigation.resetSidebarDetailPath()
+    detailStackResetID = UUID()
   }
 
   private func syncSidebarVisibilityForInspector(
@@ -215,11 +223,10 @@ struct SidebarRootView: View {
     }
     lastValidSelection = item
     if activeSelection == item {
-      if !navigation.sidebarDetailPath.isEmpty {
-        navigation.sidebarDetailPath = NavigationPath()
-      }
+      resetDetailNavigationStack()
       return
     }
+    resetDetailNavigationStack()
     if activeSelection == .songs
       && navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
@@ -239,6 +246,7 @@ struct SidebarRootView: View {
         detail
           .background { ThemeBackdropView(role: .mainContent) }
       }
+      .id(detailStackResetID)
       .onGeometryChange(for: DetailHorizontalBounds.self) { proxy in
         let frame = proxy.frame(in: .named("SidebarRootSpace"))
         let totalWidth = max(rootWidth, frame.maxX)
@@ -281,6 +289,7 @@ struct SidebarRootView: View {
       .environment(history)
       .environment(newPlaylist)
       .environment(songInfo)
+      .environment(lyricsPreferences)
       .environment(\.appNavigation, navigation)
       .environment(\.lyricsStore, lyricsStore)
       .environment(\.languageManager, languageManager)
