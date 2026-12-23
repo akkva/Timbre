@@ -50,6 +50,7 @@ final class AppNavigation {
   var isSearchPresented = false
   var searchFocusTrigger = 0
   var currentPageSearchFocusTrigger = 0
+  @ObservationIgnored var suppressNextSidebarSelectionReset = false
 
   @ObservationIgnored private var storedSidebarSelection: SidebarItem?
   @ObservationIgnored private var storedSidePanel: SidePanel?
@@ -102,12 +103,12 @@ final class AppNavigation {
     showPlayer = false
     selectedTab = .library
     librarySection = .albums
-    var tabPath = NavigationPath()
-    tabPath.append(album)
-    libraryPath = tabPath
-    sidebarSelection = .albums
     var detailPath = NavigationPath()
     detailPath.append(album)
+    if sidebarSelection != .albums {
+      suppressNextSidebarSelectionReset = true
+      sidebarSelection = .albums
+    }
     sidebarDetailPath = detailPath
   }
 
@@ -117,12 +118,12 @@ final class AppNavigation {
     showPlayer = false
     selectedTab = .library
     librarySection = .artists
-    var tabPath = NavigationPath()
-    tabPath.append(artist)
-    libraryPath = tabPath
-    sidebarSelection = .artists
     var detailPath = NavigationPath()
     detailPath.append(artist)
+    if sidebarSelection != .artists {
+      suppressNextSidebarSelectionReset = true
+      sidebarSelection = .artists
+    }
     sidebarDetailPath = detailPath
   }
 

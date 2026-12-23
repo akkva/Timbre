@@ -882,7 +882,6 @@ struct AlbumsView: View {
       }
       rebuildSortedCache()
     }
-    .navigationDestination(for: LibraryStore.Album.self) { AlbumDetailView(album: $0) }
   }
 }
 
@@ -2484,8 +2483,6 @@ struct ArtistsView: View {
       else { return }
       expandSearch()
     }
-    .navigationDestination(for: String.self) { ArtistDetailView(artist: $0) }
-    .navigationDestination(for: LibraryStore.Album.self) { AlbumDetailView(album: $0) }
   }
 }
 

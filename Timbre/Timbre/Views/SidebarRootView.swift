@@ -154,7 +154,11 @@ struct SidebarRootView: View {
       }
       lastValidSelection = newValue
       if oldValue != newValue {
-        resetDetailNavigationStack()
+        if navigation.suppressNextSidebarSelectionReset {
+          navigation.suppressNextSidebarSelectionReset = false
+        } else {
+          resetDetailNavigationStack()
+        }
         if oldValue == .songs
           && navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         {
@@ -245,6 +249,12 @@ struct SidebarRootView: View {
       NavigationStack(path: $navigation.sidebarDetailPath) {
         detail
           .background { ThemeBackdropView(role: .mainContent) }
+          .navigationDestination(for: LibraryStore.Album.self) { album in
+            AlbumDetailView(album: album)
+          }
+          .navigationDestination(for: String.self) { artist in
+            ArtistDetailView(artist: artist)
+          }
       }
       .id(detailStackResetID)
       .onGeometryChange(for: DetailHorizontalBounds.self) { proxy in
