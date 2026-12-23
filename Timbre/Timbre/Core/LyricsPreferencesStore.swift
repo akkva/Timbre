@@ -32,7 +32,7 @@ final class LyricsPreferencesStore {
   private static let storageKey = "lyrics.preferences.v1"
   private var isReloading = false
 
-  var preferSyllableSynced: Bool = true {
+  var preferSyllableSynced: Bool = false {
     didSet {
       guard !isReloading else { return }
       save()
@@ -40,7 +40,7 @@ final class LyricsPreferencesStore {
     }
   }
 
-  var autoSearchLyrics: Bool = true {
+  var autoSearchLyrics: Bool = false {
     didSet {
       guard !isReloading else { return }
       save()
@@ -126,7 +126,7 @@ final class LyricsPreferencesStore {
       let decoded = try? JSONDecoder().decode(Payload.self, from: data)
     else { return }
     preferSyllableSynced = decoded.preferSyllableSynced
-    autoSearchLyrics = decoded.autoSearchLyrics ?? true
+    autoSearchLyrics = decoded.autoSearchLyrics ?? false
     sources = decoded.sources.isEmpty ? Self.defaultSources : decoded.sources
   }
 
