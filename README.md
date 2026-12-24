@@ -10,8 +10,8 @@
 <p>A fast, lightweight native macOS local music player built with Swift.</p>
 
 <picture>
-  <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/ac5ff942-265e-4146-bb49-3e597fb2f9b9">
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/e3e69a7d-b9d4-494e-964f-71c0e0606e14">
+  <source media="(prefers-color-scheme: light)" srcset="https://github.com/user-attachments/assets/caf821bc-f0c9-4bcb-bde3-fff53556aca5">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/b85d326a-7203-4471-9e11-45e56ddd241d">
   <img alt="Preview">
 </picture>
 
@@ -44,4 +44,4 @@ cd Timbre
 
 ## License
 
-Timbre is licensed under the GNU General Public License v3.0 (see [LICENSE](https://github.com/akkva/Timbre/blob/main/LICENSE)). Any earlier MIT-licensed distributions remain governed by the MIT License; see [THIRD_PARTY_NOTICES](https://github.com/akkva/Timbre/blob/main/THIRD_PARTY_NOTICES.md) for upstream and third-party notices.
+Timbre is licensed under the GNU General Public License v3.0 (see [LICENSE](https://github.com/akkva/Timbre/blob/main/LICENSE)). See [THIRD_PARTY_NOTICES](https://github.com/akkva/Timbre/blob/main/THIRD_PARTY_NOTICES.md) for upstream and third-party notices.
