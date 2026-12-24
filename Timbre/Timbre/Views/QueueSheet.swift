@@ -123,8 +123,10 @@ private struct HorizontalWheelScrollModifier: NSViewRepresentable {
 struct QueuesView: View {
   var embeddedInInspector: Bool = true
   var isFullPlayerInspector: Bool = false
+  var usesNeutralAccent: Bool = false
   var autoScrollToPlayingTrack: Bool = true
   var showsToolbarActions: Bool = true
+  var rowContextMenuOptions: QueueRowContextMenuOptions = .all
   var onDone: (() -> Void)? = nil
 
   @Environment(PlayerController.self) private var player: PlayerController?
@@ -139,8 +141,10 @@ struct QueuesView: View {
         queues: queues,
         embeddedInInspector: embeddedInInspector,
         isFullPlayerInspector: isFullPlayerInspector,
+        usesNeutralAccent: usesNeutralAccent,
         autoScrollToPlayingTrack: autoScrollToPlayingTrack,
         showsToolbarActions: showsToolbarActions,
+        rowContextMenuOptions: rowContextMenuOptions,
         onDone: onDone
       )
     } else {
@@ -160,8 +164,10 @@ private struct QueuesContentView: View {
   let queues: QueueStore
   var embeddedInInspector: Bool = true
   var isFullPlayerInspector: Bool = false
+  var usesNeutralAccent: Bool = false
   var autoScrollToPlayingTrack: Bool = true
   var showsToolbarActions: Bool = true
+  var rowContextMenuOptions: QueueRowContextMenuOptions = .all
   var onDone: (() -> Void)? = nil
 
   @Environment(\.languageManager) private var languageManager
@@ -255,7 +261,7 @@ private struct QueuesContentView: View {
   }
 
   private var chipAccentColor: Color? {
-    isFullPlayerInspector ? nil : themeManager.accentColor
+    (isFullPlayerInspector || usesNeutralAccent) ? nil : themeManager.accentColor
   }
 
   private var containerBackground: Color {
@@ -375,7 +381,7 @@ private struct QueuesContentView: View {
       } else {
         let queueID = viewed.id
         let scopeID = "queue-\(queueID.uuidString)"
-        let useNeutralTint = chipAccentColor == nil
+        let useNeutralTint = usesNeutralAccent || isFullPlayerInspector
         let lastIndex = displayedIDs.count - 1
 
         ScrollViewReader { proxy in
@@ -385,6 +391,7 @@ private struct QueuesContentView: View {
                 let isRowActive = activeTrackIndex == index
                 let track = library.track(id)
                 let available = track.map { library.isAvailable($0) } ?? false
+                let rowNeutralActiveColor: Color? = useNeutralTint ? Color.primary.opacity(0.9) : nil
 
                 QueueTrackRowContainer(
                   index: index,
@@ -396,8 +403,10 @@ private struct QueuesContentView: View {
                   isPlayingTrack: isRowActive ? isAudioPlaying : false,
                   isAvailable: available,
                   useNeutralTint: useNeutralTint,
+                  neutralActiveColor: rowNeutralActiveColor,
                   chipAccentColor: chipAccentColor,
                   showsBottomDivider: index < lastIndex,
+                  contextMenuOptions: rowContextMenuOptions,
                   rowInsets: Self.rowInsets,
                   onTap: {
                     let actualIndex = viewed.trackIDs.firstIndex(of: id) ?? index
@@ -583,6 +592,35 @@ private struct QueuesContentView: View {
   }
 }
 
+
+private struct OptionalQueueTrackContextMenu: ViewModifier {
+  let options: QueueRowContextMenuOptions
+  let trackID: String
+  let onRemove: () -> Void
+
+  func body(content: Content) -> some View {
+    let hasTrackItems = options.hasAnyTrackMenuItem
+    let hasRemove = options.showsRemoveFromQueue
+    if hasTrackItems || hasRemove {
+      content.contextMenu {
+        if hasTrackItems {
+          TrackMenuItems(ids: [trackID], favouriteID: trackID, options: options)
+        }
+        if hasRemove {
+          if hasTrackItems {
+            Divider()
+          }
+          Button(
+            L10n.tr("Remove from Queue"), systemImage: "minus.circle", role: .destructive,
+            action: onRemove)
+        }
+      }
+    } else {
+      content
+    }
+  }
+}
+
 private struct QueueTrackRowContainer: View {
   let index: Int
   let trackID: String
@@ -593,8 +631,10 @@ private struct QueueTrackRowContainer: View {
   let isPlayingTrack: Bool
   let isAvailable: Bool
   let useNeutralTint: Bool
+  let neutralActiveColor: Color?
   let chipAccentColor: Color?
   let showsBottomDivider: Bool
+  var contextMenuOptions: QueueRowContextMenuOptions = .all
   let rowInsets: EdgeInsets
   let onTap: () -> Void
   let onDragStart: (String) -> Void
@@ -642,13 +682,13 @@ private struct QueueTrackRowContainer: View {
         isHovered = false
         isDropTargeted = false
       }
-      .contextMenu {
-        TrackMenuItems(ids: [trackID], favouriteID: trackID)
-        Divider()
-        Button(
-          L10n.tr("Remove from Queue"), systemImage: "minus.circle", role: .destructive,
-          action: onRemove)
-      }
+      .modifier(
+        OptionalQueueTrackContextMenu(
+          options: contextMenuOptions,
+          trackID: trackID,
+          onRemove: onRemove
+        )
+      )
   }
 
   @ViewBuilder
@@ -662,6 +702,7 @@ private struct QueueTrackRowContainer: View {
         isPlayingTrack: isPlayingTrack,
         isAvailable: isAvailable,
         useNeutralTint: useNeutralTint,
+        neutralActiveColor: neutralActiveColor,
         onTap: onTap,
         onMove: onMove,
         onHoverMove: onHoverMove,
@@ -709,7 +750,7 @@ private struct QueueChipView: View {
   }
 
   private var selectedForeground: Color {
-    accentColor ?? Color.white
+    accentColor ?? Color.primary
   }
 
   private var iconForeground: Color {

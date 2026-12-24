@@ -5,10 +5,19 @@ private struct PlayerLyricsHighlightColorKey: EnvironmentKey {
   static let defaultValue: Color? = nil
 }
 
+private struct MiniPlayerLyricsHighlightColorKey: EnvironmentKey {
+  static let defaultValue: Color? = nil
+}
+
 extension EnvironmentValues {
   var playerLyricsHighlightColor: Color? {
     get { self[PlayerLyricsHighlightColorKey.self] }
     set { self[PlayerLyricsHighlightColorKey.self] = newValue }
+  }
+
+  var miniPlayerLyricsHighlightColor: Color? {
+    get { self[MiniPlayerLyricsHighlightColorKey.self] }
+    set { self[MiniPlayerLyricsHighlightColorKey.self] = newValue }
   }
 }
 
@@ -35,6 +44,7 @@ struct LyricsView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.dismiss) private var dismiss
   @Environment(\.playerLyricsHighlightColor) private var fullPlayerHighlightColor
+  @Environment(\.miniPlayerLyricsHighlightColor) private var miniPlayerHighlightColor
 
   @AppStorage("timbre.lyrics.showTranslation") private var showTranslation = true
   @State private var lyricsPreferences = LyricsPreferencesStore()
@@ -55,6 +65,9 @@ struct LyricsView: View {
   private var loadKey: String { "\(player?.currentTrack?.id ?? "")#\(revision)" }
 
   private var effectiveHighlightColor: Color {
+    if let miniPlayerHighlightColor {
+      return miniPlayerHighlightColor
+    }
     if embedded, let fullPlayerHighlightColor {
       return fullPlayerHighlightColor
     }

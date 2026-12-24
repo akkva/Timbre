@@ -71,6 +71,7 @@ struct TrackRow: View {
   var isPlayingTrack: Bool? = nil
   var isAvailable: Bool? = nil
   var useNeutralTint: Bool = false
+  var neutralActiveColor: Color? = nil
   var showsArtwork: Bool = true
   var showsSubtitle: Bool = true
 
@@ -80,7 +81,7 @@ struct TrackRow: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   private var activeTint: Color {
-    useNeutralTint ? Color.white : themeManager.accentColor
+    useNeutralTint ? (neutralActiveColor ?? Color.white) : themeManager.accentColor
   }
 
   var body: some View {
@@ -196,6 +197,7 @@ struct ReorderableTrackRow: View {
   var isPlayingTrack: Bool? = nil
   var isAvailable: Bool = true
   var useNeutralTint: Bool = false
+  var neutralActiveColor: Color? = nil
   let onTap: () -> Void
   let onMove: (Int, Int) -> Void
   var onHoverMove: ((Int) -> Void)? = nil
@@ -212,7 +214,7 @@ struct ReorderableTrackRow: View {
   @State private var isDropTargeted = false
 
   private var activeTint: Color {
-    useNeutralTint ? Color.white : themeManager.accentColor
+    useNeutralTint ? (neutralActiveColor ?? Color.white) : themeManager.accentColor
   }
 
   private var dragPayload: String {
@@ -249,7 +251,8 @@ struct ReorderableTrackRow: View {
             isHighlighted: isActive,
             isPlayingTrack: isPlayingTrack,
             isAvailable: isAvailable,
-            useNeutralTint: useNeutralTint
+            useNeutralTint: useNeutralTint,
+            neutralActiveColor: neutralActiveColor
           )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -570,11 +573,57 @@ struct NamePromptSheet: View {
   }
 }
 
+struct QueueRowContextMenuOptions: Equatable {
+  var showsPlayNext: Bool = true
+  var showsAddToOtherQueue: Bool = true
+  var showsPlayInNewQueue: Bool = true
+  var showsSongInfo: Bool = true
+  var showsRevealInFinder: Bool = true
+  var showsGoTo: Bool = true
+  var showsAddToPlaylist: Bool = true
+  var showsFavourite: Bool = true
+  var showsDelete: Bool = true
+  var showsRemoveFromQueue: Bool = true
+
+  static let all = QueueRowContextMenuOptions()
+  static let none = QueueRowContextMenuOptions(
+    showsPlayNext: false,
+    showsAddToOtherQueue: false,
+    showsPlayInNewQueue: false,
+    showsSongInfo: false,
+    showsRevealInFinder: false,
+    showsGoTo: false,
+    showsAddToPlaylist: false,
+    showsFavourite: false,
+    showsDelete: false,
+    showsRemoveFromQueue: false
+  )
+
+  static let compactMiniPlayer = QueueRowContextMenuOptions(
+    showsPlayNext: true,
+    showsAddToOtherQueue: true,
+    showsPlayInNewQueue: true,
+    showsSongInfo: false,
+    showsRevealInFinder: true,
+    showsGoTo: false,
+    showsAddToPlaylist: false,
+    showsFavourite: true,
+    showsDelete: false,
+    showsRemoveFromQueue: true
+  )
+
+  var hasAnyTrackMenuItem: Bool {
+    showsPlayNext || showsAddToOtherQueue || showsPlayInNewQueue || showsSongInfo
+      || showsRevealInFinder || showsGoTo || showsAddToPlaylist || showsFavourite || showsDelete
+  }
+}
+
 struct TrackMenuItems: View {
   let ids: [String]
   var favouriteID: String?
   var hideArtistInGoTo: Bool = false
   var hideAlbumInGoTo: Bool = false
+  var options: QueueRowContextMenuOptions = .all
 
   @Environment(LibraryStore.self) private var library
   @Environment(QueueStore.self) private var queues
@@ -588,12 +637,33 @@ struct TrackMenuItems: View {
   @Environment(\.toastManager) private var toastManager
 
   var body: some View {
-    Button(L10n.tr("Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward") {
-      player.playNext(ids)
-      toastManager.show(
-        L10n.tr("Playing next"), systemImage: "text.line.first.and.arrowtriangle.forward")
+    let hasQueueActions =
+      options.showsPlayNext
+      || (options.showsAddToOtherQueue && queues.queues.count > 1)
+      || options.showsPlayInNewQueue
+    let singleTrack: Track? = {
+      guard ids.count == 1, let trackID = ids.first else { return nil }
+      return library.track(trackID)
+    }()
+    let hasDetailActions: Bool = {
+      guard let track = singleTrack else { return false }
+      let hasFinder = options.showsRevealInFinder && library.url(for: track) != nil
+      let matchingAlbum = resolvedAlbum(for: track)
+      let hasGoTo =
+        options.showsGoTo
+        && (!hideArtistInGoTo || (!hideAlbumInGoTo && matchingAlbum != nil))
+      return options.showsSongInfo || hasFinder || hasGoTo
+    }()
+    let hasLibraryActions = options.showsAddToPlaylist || (options.showsFavourite && favouriteID != nil)
+
+    if options.showsPlayNext {
+      Button(L10n.tr("Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward") {
+        player.playNext(ids)
+        toastManager.show(
+          L10n.tr("Playing next"), systemImage: "text.line.first.and.arrowtriangle.forward")
+      }
     }
-    if queues.queues.count > 1 {
+    if options.showsAddToOtherQueue && queues.queues.count > 1 {
       Menu(L10n.tr("Add to Another Queue"), systemImage: "rectangle.stack.badge.plus") {
         ForEach(queues.queues.filter { $0.id != queues.viewedQueueID }) { queue in
           Button(L10n.displayQueueName(queue.name)) {
@@ -603,14 +673,18 @@ struct TrackMenuItems: View {
         }
       }
     }
-    Button(L10n.tr("Play in New Queue"), systemImage: "plus.rectangle.on.rectangle") {
-      player.playInNewQueue(ids)
-    }
-    if ids.count == 1, let trackID = ids.first, let track = library.track(trackID) {
-      Button(L10n.tr("Song Info"), systemImage: "info.circle") {
-        songInfo.show(trackID, library: library, history: history, navigation: navigation)
+    if options.showsPlayInNewQueue {
+      Button(L10n.tr("Play in New Queue"), systemImage: "plus.rectangle.on.rectangle") {
+        player.playInNewQueue(ids)
       }
-      if let fileURL = library.url(for: track) {
+    }
+    if let track = singleTrack {
+      if options.showsSongInfo {
+        Button(L10n.tr("Song Info"), systemImage: "info.circle") {
+          songInfo.show(track.id, library: library, history: history, navigation: navigation)
+        }
+      }
+      if options.showsRevealInFinder, let fileURL = library.url(for: track) {
         Button(L10n.tr("Show in Finder"), systemImage: "folder") {
           revealInFinder(fileURL: fileURL)
         }
@@ -618,7 +692,7 @@ struct TrackMenuItems: View {
       let matchingAlbum = resolvedAlbum(for: track)
       let showArtistInGoTo = !hideArtistInGoTo
       let showAlbumInGoTo = !hideAlbumInGoTo && matchingAlbum != nil
-      if showArtistInGoTo || showAlbumInGoTo {
+      if options.showsGoTo && (showArtistInGoTo || showAlbumInGoTo) {
         let artistLabel = L10n.displayArtist(track.artist)
         let albumLabel =
           matchingAlbum.map { L10n.displayAlbum($0.title) } ?? L10n.displayAlbum(track.album)
@@ -638,23 +712,27 @@ struct TrackMenuItems: View {
         }
       }
     }
-    Divider()
-    Menu(L10n.tr("Add to Playlist"), systemImage: "music.note.list") {
-      ForEach(library.playlists) { playlist in
-        Button(playlist.name) {
-          library.add(ids, toPlaylist: playlist.id)
-          toastManager.show(L10n.tr("Added to playlist"), systemImage: "music.note.list")
+    if (hasQueueActions || hasDetailActions) && hasLibraryActions {
+      Divider()
+    }
+    if options.showsAddToPlaylist {
+      Menu(L10n.tr("Add to Playlist"), systemImage: "music.note.list") {
+        ForEach(library.playlists) { playlist in
+          Button(playlist.name) {
+            library.add(ids, toPlaylist: playlist.id)
+            toastManager.show(L10n.tr("Added to playlist"), systemImage: "music.note.list")
+          }
         }
-      }
-      Button(L10n.tr("New Playlist"), systemImage: "plus") {
-        newPlaylist.songCount = ids.count
-        newPlaylist.create = { [library, ids, toastManager] name in
-          library.add(ids, toPlaylist: library.createPlaylist(name: name))
-          toastManager.show(L10n.tr("Added to playlist"), systemImage: "music.note.list")
+        Button(L10n.tr("New Playlist"), systemImage: "plus") {
+          newPlaylist.songCount = ids.count
+          newPlaylist.create = { [library, ids, toastManager] name in
+            library.add(ids, toPlaylist: library.createPlaylist(name: name))
+            toastManager.show(L10n.tr("Added to playlist"), systemImage: "music.note.list")
+          }
         }
       }
     }
-    if let favouriteID {
+    if options.showsFavourite, let favouriteID {
       let isFavourite = library.isFavourite(favouriteID)
       Button(
         isFavourite ? L10n.tr("Remove from Favourites") : L10n.tr("Add to Favourites"),
@@ -663,8 +741,10 @@ struct TrackMenuItems: View {
         library.toggleFavourite(favouriteID)
       }
     }
-    if ids.count == 1, let trackID = ids.first, let track = library.track(trackID) {
-      Divider()
+    if options.showsDelete, let track = singleTrack {
+      if hasQueueActions || hasDetailActions || hasLibraryActions {
+        Divider()
+      }
       Button(
         L10n.tr("Delete…"),
         systemImage: "trash",

@@ -55,6 +55,38 @@ struct CompactMiniWindowView: View {
   private static let expandedHeight: CGFloat = 536
   private static let minExpandedHeight: CGFloat = 320
   private static let maxExpandedHeight: CGFloat = 860
+  private static let drawerOpenSpring = Animation.spring(
+    response: 0.38,
+    dampingFraction: 0.90,
+    blendDuration: 0.12
+  )
+  private static let drawerCloseSpring = Animation.spring(
+    response: 0.30,
+    dampingFraction: 0.94,
+    blendDuration: 0.08
+  )
+
+  private var hasExpandedArtworkPanel: Bool {
+    isArtworkExpanded && expandedPanel != nil
+  }
+
+  private var hasDrawerPanel: Bool {
+    !isArtworkExpanded && (expandedPanel != nil || isDrawerVisible)
+  }
+
+  private var hasExpandedBackdrop: Bool {
+    hasExpandedArtworkPanel || hasDrawerPanel
+  }
+
+  private var backdropIntensity: Double {
+    if hasExpandedArtworkPanel {
+      return 1.0
+    }
+    if !isArtworkExpanded && isDrawerVisible {
+      return 0.92 * Double(drawerFraction)
+    }
+    return 0.0
+  }
 
   private var drawerExpandedHeight: CGFloat {
     Self.expandedHeight - Self.collapsedHeight
@@ -111,6 +143,29 @@ struct CompactMiniWindowView: View {
     return min(max(cur / total, 0), 1)
   }
 
+  private var expandedPanelScaleTransition: AnyTransition {
+    if reduceMotion {
+      return .opacity
+    }
+    return .asymmetric(
+      insertion: .scale(scale: 0.88, anchor: .topLeading).combined(with: .opacity),
+      removal: .scale(scale: 0.88, anchor: .topLeading).combined(with: .opacity)
+    )
+  }
+
+  private func bottomFadeMask(height: CGFloat) -> some View {
+    let fadeHeight = max(min(28, height * 0.25), 0)
+    return VStack(spacing: 0) {
+      Color.black
+      LinearGradient(
+        colors: [.black, .clear],
+        startPoint: .top,
+        endPoint: .bottom
+      )
+      .frame(height: fadeHeight)
+    }
+  }
+
   private func subtitleText(for track: Track?) -> String {
     guard let track else {
       return L10n.tr("Pick a song from your library")
@@ -133,7 +188,7 @@ struct CompactMiniWindowView: View {
     } label: {
       Image(systemName: isFavourite ? "heart.fill" : "heart")
         .font(.system(size: 9, weight: .semibold))
-        .foregroundStyle(isFavourite ? themeManager.accentColor : .secondary)
+        .foregroundStyle(isFavourite ? Color.primary : .secondary.opacity(0.75))
         .frame(width: 16, height: 16)
         .contentShape(Rectangle())
     }
@@ -187,24 +242,37 @@ struct CompactMiniWindowView: View {
     isArtworkHovered = false
 
     let nextExpanded = !isArtworkExpanded
+    let targetWindowHeight = nextExpanded ? Self.expandedArtworkHeight : Self.collapsedHeight
     if reduceMotion {
       isArtworkExpanded = nextExpanded
       expandedPanel = nil
       drawerHeight = 0
       windowHeight = nil
+      windowAnchorController.animateWindowHeight(
+        to: targetWindowHeight,
+        minWidth: Self.minResizableWidth,
+        maxWidth: Self.maxResizableWidth,
+        duration: 0
+      )
       isArtworkResizing = false
       anchorTopY = nil
       windowAnchorController.endTransition()
       clearFreezeSnapshot()
     } else {
-      withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
+      windowAnchorController.animateWindowHeight(
+        to: targetWindowHeight,
+        minWidth: Self.minResizableWidth,
+        maxWidth: Self.maxResizableWidth,
+        duration: 0.34
+      )
+      withAnimation(Self.drawerOpenSpring) {
         isArtworkExpanded = nextExpanded
         expandedPanel = nil
         drawerHeight = 0
         windowHeight = nil
       }
       artworkExpandTask = Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(340))
+        try? await Task.sleep(for: .milliseconds(380))
         guard !Task.isCancelled else { return }
         isArtworkResizing = false
         anchorTopY = nil
@@ -236,11 +304,11 @@ struct CompactMiniWindowView: View {
         }
         clearFreezeSnapshot()
       } else {
-        withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
+        withAnimation(Self.drawerOpenSpring) {
           expandedPanel = nextPanel
         }
         unfreezeTask = Task { @MainActor in
-          try? await Task.sleep(for: .milliseconds(240))
+          try? await Task.sleep(for: .milliseconds(420))
           guard !Task.isCancelled else { return }
           clearFreezeSnapshot()
         }
@@ -267,14 +335,27 @@ struct CompactMiniWindowView: View {
         expandedPanel = nil
         isPanelResizing = false
         anchorTopY = nil
+        windowAnchorController.animateWindowHeight(
+          to: Self.collapsedHeight,
+          minWidth: Self.minResizableWidth,
+          maxWidth: Self.maxResizableWidth,
+          duration: 0
+        )
+        anchorTopY = nil
         windowAnchorController.endTransition()
         clearFreezeSnapshot()
       } else {
-        withAnimation(.easeInOut(duration: 0.24)) {
+        windowAnchorController.animateWindowHeight(
+          to: Self.collapsedHeight,
+          minWidth: Self.minResizableWidth,
+          maxWidth: Self.maxResizableWidth,
+          duration: 0.24
+        )
+        withAnimation(Self.drawerCloseSpring) {
           drawerHeight = 0
         }
         unfreezeTask = Task { @MainActor in
-          try? await Task.sleep(for: .milliseconds(260))
+          try? await Task.sleep(for: .milliseconds(280))
           guard !Task.isCancelled else { return }
           var instant = Transaction()
           instant.disablesAnimations = true
@@ -293,26 +374,39 @@ struct CompactMiniWindowView: View {
 
     if currentPanel == nil {
       isPanelResizing = true
+      let targetOpenHeight = windowHeight ?? Self.expandedHeight
       var instant = Transaction()
       instant.disablesAnimations = true
       withTransaction(instant) {
         expandedPanel = nextPanel
         drawerHeight = 0
-        windowHeight = Self.expandedHeight
+        windowHeight = targetOpenHeight
       }
 
       if reduceMotion {
-        drawerHeight = drawerExpandedHeight
+        drawerHeight = max(targetOpenHeight - Self.collapsedHeight, 0)
+        windowAnchorController.animateWindowHeight(
+          to: targetOpenHeight,
+          minWidth: Self.minResizableWidth,
+          maxWidth: Self.maxResizableWidth,
+          duration: 0
+        )
         isPanelResizing = false
         anchorTopY = nil
         windowAnchorController.endTransition()
         clearFreezeSnapshot()
       } else {
-        withAnimation(.easeOut(duration: 0.26)) {
-          drawerHeight = drawerExpandedHeight
+        windowAnchorController.animateWindowHeight(
+          to: targetOpenHeight,
+          minWidth: Self.minResizableWidth,
+          maxWidth: Self.maxResizableWidth,
+          duration: 0.30
+        )
+        withAnimation(Self.drawerOpenSpring) {
+          drawerHeight = max(targetOpenHeight - Self.collapsedHeight, 0)
         }
         unfreezeTask = Task { @MainActor in
-          try? await Task.sleep(for: .milliseconds(300))
+          try? await Task.sleep(for: .milliseconds(340))
           guard !Task.isCancelled else { return }
           isPanelResizing = false
           anchorTopY = nil
@@ -359,12 +453,17 @@ struct CompactMiniWindowView: View {
             drawerSwitcher
               .padding(.bottom, 2)
               .frame(maxWidth: .infinity, maxHeight: .infinity)
-              .opacity(Double(min(max(drawerFraction * 1.35, 0), 1)))
-              .offset(y: (1 - drawerFraction) * -14)
+              .opacity(Double(drawerFraction))
+              .offset(y: (1 - drawerFraction) * -10)
           }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .frame(height: max(effectiveDrawerHeight, 0), alignment: .top)
+        .mask {
+          GeometryReader { proxy in
+            bottomFadeMask(height: proxy.size.height)
+          }
+        }
         .clipped()
         .zIndex(20)
       }
@@ -375,12 +474,12 @@ struct CompactMiniWindowView: View {
       idealWidth: Self.defaultWidth,
       maxWidth: Self.maxResizableWidth,
       minHeight: (isPanelResizing || isArtworkResizing)
-        ? currentHeight
+        ? Self.collapsedHeight
         : ((!isArtworkExpanded && expandedPanel != nil)
           ? Self.minExpandedHeight : baseHeaderHeight),
       idealHeight: currentHeight,
       maxHeight: (isPanelResizing || isArtworkResizing)
-        ? currentHeight
+        ? Self.maxExpandedHeight
         : ((!isArtworkExpanded && expandedPanel != nil)
           ? Self.maxExpandedHeight : baseHeaderHeight),
       alignment: .top
@@ -415,8 +514,17 @@ struct CompactMiniWindowView: View {
       volumeDismissTask?.cancel()
       windowAnchorController.endTransition()
     }
-    .background(alignment: .top) {
-      playerBarLikeBackground
+    .background {
+      ZStack {
+        playerBarLikeBackground
+        ArtworkAmbientBackdrop(
+          artworkKey: track?.artworkKey,
+          isActive: hasExpandedBackdrop,
+          intensity: backdropIntensity,
+          colorScheme: colorScheme,
+          reduceMotion: reduceMotion
+        )
+      }
     }
     .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     .environment(\.locale, languageManager.effectiveLocale)
@@ -429,237 +537,242 @@ struct CompactMiniWindowView: View {
     let isShuffleOn = queue?.shuffle ?? false
     let repeatMode = queue?.repeatMode ?? .off
     let isRepeatOn = repeatMode != .off
+    let hasPanel = hasExpandedArtworkPanel
 
-    if isArtworkExpanded {
-      VStack(spacing: 12) {
-        if expandedPanel != nil {
-          HStack(spacing: 10) {
-            Button {
-              withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
-                expandedPanel = nil
-              }
-            } label: {
-              ArtworkView(
-                artworkKey: track?.artworkKey,
-                size: 42,
-                cornerRadius: 8
-              )
-              .frame(width: 42, height: 42)
-              .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-              .shadow(color: .black.opacity(0.16), radius: 4, y: 2)
-            }
-            .buttonStyle(.plain)
-            .help(L10n.tr("Show Artwork"))
-            .accessibilityLabel(L10n.tr("Show Artwork"))
+    GeometryReader { geo in
+      let collapsedArtworkSide: CGFloat = 52
+      let miniArtworkSide: CGFloat = 42
+      let horizontalPadding: CGFloat = 16
+      let controlsAreaHeight: CGFloat = 86
+      let titleBlockHeight: CGFloat = 42
+      let topPadding: CGFloat = isArtworkExpanded
+        ? min(44, max(34, geo.size.height * 0.085))
+        : 22
 
-            VStack(alignment: .leading, spacing: 2) {
-              HStack(spacing: 4) {
-                Text(track?.title ?? L10n.tr("Not Playing"))
-                  .font(.subheadline.weight(.semibold))
-                  .lineLimit(1)
+      let maxSideByHeight = max(
+        geo.size.height - topPadding - titleBlockHeight - controlsAreaHeight - 28,
+        120
+      )
+      let maxSideByWidth = max(geo.size.width - horizontalPadding * 2, 120)
+      let expandedArtworkSide = min(maxSideByWidth, maxSideByHeight)
 
-                if let track {
-                  let isFav = library.isFavourite(track.id)
-                  if isFav || isTrackHovered {
-                    favouriteButton(for: track, isFavourite: isFav)
-                  }
-                }
-              }
-              .frame(height: 18, alignment: .leading)
+      let isCenteredArtwork = isArtworkExpanded && !hasPanel
 
-              Text(subtitleText(for: track))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .onHover { isTrackHovered = $0 }
-          }
-          .padding(.horizontal, 16)
+      let targetArtworkSide: CGFloat = {
+        if !isArtworkExpanded {
+          return collapsedArtworkSide
+        }
+        return hasPanel ? miniArtworkSide : expandedArtworkSide
+      }()
+
+      let targetArtworkRadius: CGFloat = {
+        if !isArtworkExpanded {
+          return (isArtworkHovered && track != nil) ? 11 : 10
+        }
+        return hasPanel ? 8 : 16
+      }()
+
+      let artworkOffsetX: CGFloat = {
+        if !isArtworkExpanded {
+          return 14
+        }
+        if isCenteredArtwork {
+          return max((geo.size.width - targetArtworkSide) / 2, horizontalPadding)
+        }
+        return horizontalPadding
+      }()
+      let artworkOffsetY: CGFloat = topPadding
+
+      let titleOffsetX: CGFloat = {
+        if !isArtworkExpanded {
+          return 14 + collapsedArtworkSide + 12
+        }
+        if hasPanel {
+          return horizontalPadding + miniArtworkSide + 10
+        }
+        return artworkOffsetX
+      }()
+
+      let titleOffsetY: CGFloat = {
+        if !isArtworkExpanded {
+          return 27
+        }
+        if hasPanel {
+          return 43
+        }
+        let anchoredBottomY = geo.size.height - controlsAreaHeight - titleBlockHeight - 2
+        let minBelowArtworkY = artworkOffsetY + targetArtworkSide + 8
+        return max(minBelowArtworkY, anchoredBottomY)
+      }()
+
+      let titleBlockWidth: CGFloat = {
+        if isCenteredArtwork {
+          return max(targetArtworkSide, 40)
+        }
+        return max(geo.size.width - titleOffsetX - 16, 40)
+      }()
+
+      let artworkScale = targetArtworkSide / max(expandedArtworkSide, 1)
+      let visualRadius = targetArtworkRadius / max(artworkScale, 0.01)
+
+      ZStack(alignment: .topLeading) {
+        if isArtworkExpanded {
+          let drawerTopY: CGFloat = topPadding + miniArtworkSide + 14
+          let bottomControlsReserve: CGFloat = 84
+          let drawerHeightInHeader = max(geo.size.height - drawerTopY - bottomControlsReserve, 0)
 
           drawerSwitcher
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .id("expandedPanelContainer")
+            .frame(
+              width: max(geo.size.width, 0),
+              height: drawerHeightInHeader,
+              alignment: .top
+            )
+            .mask {
+              bottomFadeMask(height: drawerHeightInHeader)
+            }
             .clipped()
-        } else {
-          GeometryReader { geo in
-            let side = max(min(geo.size.width, geo.size.height), 120)
-            Button {
-              toggleArtworkExpanded()
-            } label: {
-              ZStack(alignment: .bottomTrailing) {
-                ArtworkView(
-                  artworkKey: track?.artworkKey,
-                  size: side,
-                  cornerRadius: 16
-                )
-                .frame(width: side, height: side)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .shadow(color: .black.opacity(0.24), radius: 12, y: 6)
-
-                Image(systemName: "arrow.down.right.and.arrow.up.left")
-                  .font(.system(size: 11, weight: .bold))
-                  .foregroundStyle(.white)
-                  .frame(width: 24, height: 24)
-                  .background(Circle().fill(.black.opacity(0.45)))
-                  .padding(10)
-                  .opacity(isArtworkHovered ? 1 : 0.72)
-              }
-            }
-            .buttonStyle(.plain)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-            .onHover { hovering in
-              withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
-                isArtworkHovered = hovering
-              }
-            }
-            .help(L10n.tr("Collapse Artwork"))
-            .accessibilityLabel(L10n.tr("Collapse Artwork"))
-            .contextMenu {
-              if let track {
-                TrackMenuItems(ids: [track.id], favouriteID: track.id)
-              }
-            }
-          }
-          .frame(maxWidth: .infinity, maxHeight: .infinity)
-          .padding(.horizontal, 16)
-
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-              Text(track?.title ?? L10n.tr("Not Playing"))
-                .font(.headline.weight(.semibold))
-                .lineLimit(1)
-
-              if let track {
-                let isFav = library.isFavourite(track.id)
-                if isFav || isTrackHovered {
-                  favouriteButton(for: track, isFavourite: isFav)
-                }
-              }
-            }
-            .frame(height: 20, alignment: .leading)
-
-            Text(subtitleText(for: track))
-              .font(.caption)
-              .foregroundStyle(.secondary)
-              .lineLimit(1)
-          }
-          .frame(maxWidth: .infinity, alignment: .leading)
-          .onHover { isTrackHovered = $0 }
-          .padding(.horizontal, 16)
+            .scaleEffect(hasPanel ? 1.0 : 0.90, anchor: .topLeading)
+            .opacity(hasPanel ? 1.0 : 0.0)
+            .offset(x: 0, y: drawerTopY)
+            .allowsHitTesting(hasPanel)
         }
 
-        progressRow(track: track)
-          .padding(.horizontal, 16)
-        transportRow(
-          track: track, hasQueue: queue != nil, isShuffleOn: isShuffleOn, repeatMode: repeatMode,
-          isRepeatOn: isRepeatOn
-        )
-        .padding(.horizontal, 16)
-      }
-      .padding(.top, 34)
-      .padding(.bottom, 14)
-      .background {
-        MiniPlayerHeaderDragHandle()
-      }
-    } else {
-      VStack(spacing: 10) {
-        HStack(spacing: 12) {
-          Button {
-            toggleArtworkExpanded()
-          } label: {
-            let baseSize: CGFloat = 52
-            let hoverSize: CGFloat = 56
-            let activeSize: CGFloat =
-              (!reduceMotion && isArtworkHovered && track != nil) ? hoverSize : baseSize
-            let activeRadius: CGFloat = (isArtworkHovered && track != nil) ? 11 : 10
+        VStack(alignment: .leading, spacing: 2) {
+          HStack(spacing: 4) {
+            Text(track?.title ?? L10n.tr("Not Playing"))
+              .font(isArtworkExpanded && !hasPanel ? .headline.weight(.semibold) : .subheadline.weight(.semibold))
+              .lineLimit(1)
 
-            ZStack {
-              ArtworkView(
-                artworkKey: track?.artworkKey,
-                size: activeSize,
-                cornerRadius: activeRadius
-              )
-              .frame(width: activeSize, height: activeSize)
-
-              if isArtworkHovered && track != nil {
-                Color.black.opacity(0.34)
-
-                Image(systemName: "arrow.up.left.and.arrow.down.right")
-                  .font(.system(size: 14, weight: .semibold))
-                  .foregroundStyle(.white)
-                  .shadow(color: .black.opacity(0.45), radius: 2, x: 0, y: 1)
-                  .scaleEffect(reduceMotion ? 1.0 : 1.05)
-                  .transition(.opacity.combined(with: .scale(scale: 0.85)))
-              }
-            }
-            .frame(width: activeSize, height: activeSize)
-            .clipShape(RoundedRectangle(cornerRadius: activeRadius, style: .continuous))
-            .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
-            .contentShape(RoundedRectangle(cornerRadius: activeRadius, style: .continuous))
-            .frame(width: hoverSize, height: hoverSize, alignment: .center)
-            .id(track?.id)
-            .transition(.opacity)
-            .animation(TimbreMotion.contentChange(reduceMotion: reduceMotion), value: track?.id)
-          }
-          .buttonStyle(.plain)
-          .disabled(track == nil)
-          .onHover { hovering in
-            guard track != nil else {
-              isArtworkHovered = false
-              return
-            }
-            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.76)) {
-              isArtworkHovered = hovering
-            }
-          }
-          .onChange(of: track?.id) { _, newID in
-            if newID == nil {
-              isArtworkHovered = false
-            }
-          }
-          .help(L10n.tr("Expand Artwork"))
-          .accessibilityLabel(L10n.tr("Expand Artwork"))
-          .contextMenu {
             if let track {
-              TrackMenuItems(ids: [track.id], favouriteID: track.id)
-            }
-          }
-
-          VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 4) {
-              Text(track?.title ?? L10n.tr("Not Playing"))
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .contentTransition(.opacity)
-
-              if let track {
-                let isFav = library.isFavourite(track.id)
-                if isFav || isTrackHovered {
-                  favouriteButton(for: track, isFavourite: isFav)
-                }
+              let isFav = library.isFavourite(track.id)
+              if isFav || isTrackHovered {
+                favouriteButton(for: track, isFavourite: isFav)
               }
             }
-            .frame(height: 18, alignment: .leading)
-
-            Text(subtitleText(for: track))
-              .font(.caption)
-              .foregroundStyle(.primary)
-              .lineLimit(1)
-              .contentTransition(.opacity)
           }
-          .animation(TimbreMotion.contentChange(reduceMotion: reduceMotion), value: track?.id)
-          .onHover { isTrackHovered = $0 }
-          .frame(maxWidth: .infinity, alignment: .leading)
+          .frame(height: isArtworkExpanded && !hasPanel ? 20 : 18, alignment: .leading)
+
+          Text(subtitleText(for: track))
+            .font(.caption)
+            .foregroundStyle(
+              hasExpandedBackdrop
+                ? Color.primary.opacity(0.78)
+                : (isArtworkExpanded ? .secondary : .primary)
+            )
+            .lineLimit(1)
+        }
+        .frame(width: titleBlockWidth, alignment: .leading)
+        .onHover { isTrackHovered = $0 }
+        .offset(x: titleOffsetX, y: titleOffsetY)
+
+        Button {
+          if hasPanel {
+            withAnimation(Self.drawerCloseSpring) {
+              expandedPanel = nil
+            }
+          } else {
+            toggleArtworkExpanded()
+          }
+        } label: {
+          ZStack(alignment: .bottomTrailing) {
+            ArtworkView(
+              artworkKey: track?.artworkKey,
+              size: expandedArtworkSide,
+              cornerRadius: visualRadius
+            )
+            .frame(width: expandedArtworkSide, height: expandedArtworkSide)
+            .clipShape(RoundedRectangle(cornerRadius: visualRadius, style: .continuous))
+            .shadow(
+              color: .black.opacity(hasPanel ? 0.16 : 0.22),
+              radius: hasPanel ? 4 : 10,
+              y: hasPanel ? 2 : 5
+            )
+
+            if isArtworkExpanded && !hasPanel {
+              let showCollapseIcon = isArtworkHovered
+              Image(systemName: "arrow.down.right.and.arrow.up.left")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(Circle().fill(.black.opacity(0.45)))
+                .padding(10)
+                .opacity(showCollapseIcon ? 1 : 0)
+                .allowsHitTesting(showCollapseIcon)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: showCollapseIcon)
+            } else if !isArtworkExpanded && isArtworkHovered && track != nil {
+              let inverseScale = 1 / max(artworkScale, 0.01)
+
+              Color.black.opacity(0.34)
+                .clipShape(RoundedRectangle(cornerRadius: visualRadius, style: .continuous))
+
+              Image(systemName: "arrow.up.left.and.arrow.down.right")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.25), radius: 1, x: 0, y: 1)
+                .scaleEffect(inverseScale)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            }
+          }
+          .scaleEffect(artworkScale, anchor: .topLeading)
+          .frame(width: targetArtworkSide, height: targetArtworkSide, alignment: .topLeading)
+        }
+        .buttonStyle(.plain)
+        .disabled(track == nil)
+        .offset(x: artworkOffsetX, y: artworkOffsetY)
+        .onHover { hovering in
+          guard track != nil else {
+            isArtworkHovered = false
+            return
+          }
+          withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
+            isArtworkHovered = hovering
+          }
+        }
+        .onChange(of: track?.id) { _, newID in
+          if newID == nil {
+            isArtworkHovered = false
+          }
+        }
+        .help(
+          hasPanel
+            ? L10n.tr("Show Artwork")
+            : (isArtworkExpanded ? L10n.tr("Collapse Artwork") : L10n.tr("Expand Artwork"))
+        )
+        .accessibilityLabel(
+          hasPanel
+            ? L10n.tr("Show Artwork")
+            : (isArtworkExpanded ? L10n.tr("Collapse Artwork") : L10n.tr("Expand Artwork"))
+        )
+        .contextMenu {
+          if let track {
+            TrackMenuItems(ids: [track.id], favouriteID: track.id)
+          }
         }
 
-        progressRow(track: track)
-        transportRow(
-          track: track, hasQueue: queue != nil, isShuffleOn: isShuffleOn, repeatMode: repeatMode,
-          isRepeatOn: isRepeatOn)
+        VStack(spacing: 10) {
+          progressRow(track: track)
+          transportRow(
+            track: track,
+            hasQueue: queue != nil,
+            isShuffleOn: isShuffleOn,
+            repeatMode: repeatMode,
+            isRepeatOn: isRepeatOn
+          )
+        }
+        .padding(.horizontal, isArtworkExpanded ? 16 : 14)
+        .padding(.bottom, isArtworkExpanded ? 14 : 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
       }
-      .padding(.top, 22)
-      .padding(.bottom, 12)
-      .padding(.horizontal, 14)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .animation(
+        reduceMotion ? nil : Self.drawerOpenSpring,
+        value: isArtworkExpanded
+      )
+      .animation(
+        reduceMotion ? nil : Self.drawerOpenSpring,
+        value: hasPanel
+      )
       .background {
         MiniPlayerHeaderDragHandle()
       }
@@ -848,12 +961,15 @@ struct CompactMiniWindowView: View {
   @ViewBuilder
   private var playerBarLikeBackground: some View {
     let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+    let normalizedBackdrop = min(max(backdropIntensity, 0), 1)
     if #available(macOS 26.0, *) {
       Color.clear
         .glassEffect(.regular.interactive(), in: shape)
+        .opacity(1.0 - 0.35 * normalizedBackdrop)
     } else {
       Color.clear
         .background(.ultraThinMaterial, in: shape)
+        .opacity(1.0 - 0.28 * normalizedBackdrop)
         .overlay {
           shape.strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.8)
         }
@@ -870,7 +986,7 @@ struct CompactMiniWindowView: View {
       title: label,
       systemImage: systemImage,
       font: .system(size: 13, weight: .semibold),
-      foreground: isActive ? themeManager.accentColor : .primary,
+      foreground: Color.primary.opacity(isActive ? 0.96 : 0.72),
       isSelected: isActive,
       width: 28,
       height: 26
@@ -886,11 +1002,14 @@ struct CompactMiniWindowView: View {
       switch panel {
       case .lyrics:
         LyricsView(showsOptionsMenu: false, onDone: onDone)
+          .environment(\.miniPlayerLyricsHighlightColor, .primary)
           .frame(maxWidth: .infinity, maxHeight: .infinity)
       case .queue:
         QueuesView(
           embeddedInInspector: true,
+          usesNeutralAccent: true,
           showsToolbarActions: false,
+          rowContextMenuOptions: .compactMiniPlayer,
           onDone: onDone
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1001,6 +1120,119 @@ struct CompactMiniWindowView: View {
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isShown)
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.12), value: isVolumeHovered)
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.12), value: isCloseHovered)
+  }
+}
+
+private struct ArtworkAmbientBackdrop: View {
+  let artworkKey: String?
+  let isActive: Bool
+  let intensity: Double
+  let colorScheme: ColorScheme
+  let reduceMotion: Bool
+
+  @State private var baseKey: String?
+  @State private var overlayKey: String?
+  @State private var overlayOpacity: Double = 0
+  @State private var transitionTask: Task<Void, Never>?
+
+  private var fallbackBaseColor: Color {
+    colorScheme == .dark
+      ? Color(red: 0.11, green: 0.11, blue: 0.13)
+      : Color(red: 0.78, green: 0.79, blue: 0.82)
+  }
+
+  var body: some View {
+    ZStack {
+      fallbackBaseColor
+
+      if let baseKey {
+        blurredLayer(key: baseKey)
+      }
+
+      if let overlayKey {
+        blurredLayer(key: overlayKey)
+          .opacity(overlayOpacity)
+      }
+
+      Rectangle()
+        .fill(
+          colorScheme == .dark
+            ? Color.black.opacity(0.36)
+            : Color(red: 0.86, green: 0.87, blue: 0.89).opacity(0.42)
+        )
+
+      LinearGradient(
+        colors: colorScheme == .dark
+          ? [Color.black.opacity(0.24), Color.clear, Color.black.opacity(0.44)]
+          : [
+              Color(red: 0.88, green: 0.89, blue: 0.91).opacity(0.32),
+              Color.clear,
+              Color(red: 0.74, green: 0.75, blue: 0.78).opacity(0.38)
+            ],
+        startPoint: .top,
+        endPoint: .bottom
+      )
+    }
+    .clipped()
+    .opacity(isActive ? intensity : 0)
+    .allowsHitTesting(false)
+    .onAppear {
+      baseKey = artworkKey
+    }
+    .onDisappear {
+      transitionTask?.cancel()
+    }
+    .onChange(of: artworkKey) { oldValue, newValue in
+      guard oldValue != newValue else { return }
+      transitionTask?.cancel()
+
+      guard let newValue else {
+        overlayOpacity = 0
+        overlayKey = nil
+        return
+      }
+
+      if baseKey == nil {
+        baseKey = newValue
+        return
+      }
+
+      overlayKey = newValue
+      overlayOpacity = 0
+
+      if reduceMotion {
+        baseKey = newValue
+        overlayKey = nil
+        overlayOpacity = 0
+      } else {
+        withAnimation(.easeInOut(duration: 0.45)) {
+          overlayOpacity = 1
+        }
+        transitionTask = Task { @MainActor in
+          try? await Task.sleep(for: .milliseconds(480))
+          guard !Task.isCancelled else { return }
+          baseKey = newValue
+          overlayKey = nil
+          overlayOpacity = 0
+        }
+      }
+    }
+    .animation(
+      reduceMotion ? nil : .easeOut(duration: isActive ? 0.20 : 0.12),
+      value: isActive
+    )
+  }
+
+  @ViewBuilder
+  private func blurredLayer(key: String) -> some View {
+    ArtworkView(
+      artworkKey: key,
+      size: 520,
+      cornerRadius: 0
+    )
+    .scaleEffect(1.38)
+    .blur(radius: 42)
+    .saturation(1.22)
   }
 }
 
@@ -1408,6 +1640,7 @@ private final class MiniPlayerAnchorController {
   weak var window: NSWindow?
   var lockedTopY: CGFloat?
   var isTransitioning = false
+  var isProgrammaticAnimating = false
 
   func currentWindowTopY() -> CGFloat? {
     window?.frame.maxY
@@ -1418,8 +1651,64 @@ private final class MiniPlayerAnchorController {
     self.isTransitioning = true
   }
 
+  func animateWindowHeight(
+    to targetHeight: CGFloat,
+    minWidth: CGFloat,
+    maxWidth: CGFloat,
+    duration: TimeInterval,
+    completion: (() -> Void)? = nil
+  ) {
+    guard let window else {
+      completion?()
+      return
+    }
+    let topY = lockedTopY ?? window.frame.maxY
+    lockedTopY = topY
+    isTransitioning = true
+    isProgrammaticAnimating = true
+
+    // Allow window min/max height to cover both start and end heights during animation
+    let lowH = min(window.frame.height, targetHeight)
+    let highH = max(window.frame.height, targetHeight)
+    window.minSize = NSSize(width: minWidth, height: lowH)
+    window.maxSize = NSSize(width: maxWidth, height: highH)
+
+    var targetFrame = window.frame
+    targetFrame.size.height = targetHeight
+    targetFrame.origin.y = topY - targetHeight
+
+    if duration <= 0.001 {
+      window.setFrame(targetFrame, display: true, animate: false)
+      isProgrammaticAnimating = false
+      completion?()
+      return
+    }
+
+    NSAnimationContext.runAnimationGroup({ context in
+      context.duration = duration
+      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+      context.allowsImplicitAnimation = true
+      window.animator().setFrame(targetFrame, display: true)
+    }, completionHandler: { [weak self] in
+      Task { @MainActor in
+        guard let self else { return }
+        if let win = self.window, let pinnedTop = self.lockedTopY {
+          var finalFrame = win.frame
+          if abs(finalFrame.maxY - pinnedTop) > 0.5 || abs(finalFrame.height - targetHeight) > 0.5 {
+            finalFrame.size.height = targetHeight
+            finalFrame.origin.y = pinnedTop - targetHeight
+            win.setFrame(finalFrame, display: true, animate: false)
+          }
+        }
+        self.isProgrammaticAnimating = false
+        completion?()
+      }
+    })
+  }
+
   func endTransition() {
     self.isTransitioning = false
+    self.isProgrammaticAnimating = false
     self.lockedTopY = nil
   }
 }
@@ -1468,6 +1757,7 @@ private struct MiniPlayerTopAnchorWindowSync: NSViewRepresentable {
   private func applyConstraints(to window: NSWindow) {
     window.styleMask.insert(.resizable)
     window.contentView?.autoresizingMask = [.width, .height]
+    guard !controller.isProgrammaticAnimating else { return }
     let targetMinHeight =
       isTransitioning ? collapsedHeight : (isExpanded ? minExpandedHeight : collapsedHeight)
     let targetMaxHeight =
@@ -1526,6 +1816,9 @@ private struct MiniPlayerTopAnchorWindowSync: NSViewRepresentable {
       ) { [weak self, weak window] _ in
         MainActor.assumeIsolated {
           guard let self, let window, !self.isAdjustingFrame else { return }
+          if self.controller.isProgrammaticAnimating {
+            return
+          }
           let isUserDragging = NSEvent.pressedMouseButtons != 0
           self.onWindowHeightChange(window.frame.height, isUserDragging)
           if isUserDragging {
@@ -1535,7 +1828,8 @@ private struct MiniPlayerTopAnchorWindowSync: NSViewRepresentable {
           let targetTop = self.controller.lockedTopY ?? self.pinnedTopY
           if let targetTop {
             var frame = window.frame
-            if abs(frame.maxY - targetTop) > 1.5 {
+            let tolerance: CGFloat = self.controller.isTransitioning ? 2.5 : 1.5
+            if abs(frame.maxY - targetTop) > tolerance {
               self.isAdjustingFrame = true
               frame.origin.y = targetTop - frame.size.height
               window.setFrame(frame, display: false, animate: false)
