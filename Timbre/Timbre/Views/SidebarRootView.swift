@@ -329,25 +329,13 @@ struct SidebarRootView: View {
         sidebarRow(.albums, L10n.tr("Albums"), "square.stack")
         sidebarRow(.artists, L10n.tr("Artists"), "music.mic")
 
-        HStack(spacing: 6) {
-          Text(L10n.tr("Playlists"))
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-          Spacer()
-          Button {
+        PlaylistSectionHeader(
+          title: L10n.tr("Playlists"),
+          onAdd: {
             newPlaylist.songCount = nil
             newPlaylist.create = { [library] name in library.createPlaylist(name: name) }
-          } label: {
-            Image(systemName: "plus")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(.secondary)
-              .frame(width: 24, height: 24)
-              .contentShape(Circle())
           }
-          .buttonStyle(SidebarFooterButtonStyle())
-          .help(L10n.tr("New Playlist"))
-          .accessibilityLabel(L10n.tr("New Playlist"))
-        }
+        )
         .padding(.horizontal, 10)
         .padding(.top, 12)
         .padding(.bottom, 2)
@@ -674,6 +662,42 @@ struct SidebarRootView: View {
         }
       }
     }
+  }
+}
+
+private struct PlaylistSectionHeader: View {
+  let title: String
+  let onAdd: () -> Void
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var isHovered = false
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Text(title)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+      Spacer(minLength: 0)
+    }
+    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+    .overlay(alignment: .trailing) {
+      Button(action: onAdd) {
+        Image(systemName: "plus")
+          .font(.caption.weight(.semibold))
+          .foregroundStyle(.secondary)
+          .frame(width: 24, height: 24)
+          .contentShape(Circle())
+      }
+      .buttonStyle(SidebarFooterButtonStyle())
+      .help(L10n.tr("New Playlist"))
+      .accessibilityLabel(L10n.tr("New Playlist"))
+      .opacity(isHovered ? 1 : 0)
+      .allowsHitTesting(isHovered)
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: isHovered)
+    }
+    .contentShape(Rectangle())
+    .onHover { isHovered = $0 }
+    .onDisappear { isHovered = false }
   }
 }
 
