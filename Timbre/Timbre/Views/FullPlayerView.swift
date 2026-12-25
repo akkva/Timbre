@@ -268,6 +268,8 @@ enum PlayerPaletteCache {
 }
 
 struct FullPlayerView: View {
+  var isPresented: Bool = true
+  var isTransitioning: Bool = false
   var onClose: (() -> Void)? = nil
 
   enum SidePane: String, CaseIterable, Identifiable {
@@ -277,6 +279,13 @@ struct FullPlayerView: View {
 
     @MainActor
     var localizedTitle: String { L10n.tr(rawValue) }
+
+    var systemImage: String {
+      switch self {
+      case .lyrics: return "quote.bubble"
+      case .queue: return "list.bullet"
+      }
+    }
   }
 
   static let twoColumnWidth: CGFloat = 760
@@ -299,6 +308,7 @@ struct FullPlayerView: View {
   @State private var headerLyrics: Lyrics?
   @State private var headerLyricsSource: LyricsSource?
   @State private var lyricsHeaderRevision = 0
+  @State private var cachedHeaderLyricsByTrackID: [String: (Lyrics?, LyricsSource?)] = [:]
   @State private var lyricsPreferences = LyricsPreferencesStore()
   @State private var titleAccentColor: Color
   @State private var subtitleAccentColor: Color
@@ -312,8 +322,12 @@ struct FullPlayerView: View {
     initialArtwork: NSImage? = nil,
     initialArtworkKey: String? = nil,
     initialPalette: PlayerExtractedPalette? = nil,
+    isPresented: Bool = true,
+    isTransitioning: Bool = false,
     onClose: (() -> Void)? = nil
   ) {
+    self.isPresented = isPresented
+    self.isTransitioning = isTransitioning
     self.onClose = onClose
     self.initialArtwork = initialArtwork
     self.initialArtworkKey = initialArtworkKey
@@ -330,11 +344,18 @@ struct FullPlayerView: View {
         if twoColumn {
           HStack(spacing: 0) {
             PlayerPage(
-              showsClose: true,
+              showsClose: false,
               activeSidePane: sidePane,
               isLyricsOverlayOpen: false,
+              isTransitioning: isTransitioning,
               titleColor: titleAccentColor,
               subtitleColor: subtitleAccentColor,
+              headerLyrics: headerLyrics,
+              headerLyricsSource: headerLyricsSource,
+              showLyricsImporter: $showLyricsImporter,
+              showLyricsCloudSearch: $showLyricsCloudSearch,
+              lyricsImportError: $lyricsImportError,
+              onLyricsChanged: { lyricsHeaderRevision += 1 },
               onSelectQueuePane: {
                 withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
                   sidePane = .queue
@@ -343,8 +364,7 @@ struct FullPlayerView: View {
               onClose: onClose
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            CenteredFadingDivider()
-            sideColumn
+            sideColumn(onClose: onClose)
               .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
         } else {
@@ -352,8 +372,15 @@ struct FullPlayerView: View {
             showsClose: onClose != nil,
             activeSidePane: nil,
             isLyricsOverlayOpen: showLyricsOverlay,
+            isTransitioning: isTransitioning,
             titleColor: titleAccentColor,
             subtitleColor: subtitleAccentColor,
+            headerLyrics: headerLyrics,
+            headerLyricsSource: headerLyricsSource,
+            showLyricsImporter: $showLyricsImporter,
+            showLyricsCloudSearch: $showLyricsCloudSearch,
+            lyricsImportError: $lyricsImportError,
+            onLyricsChanged: { lyricsHeaderRevision += 1 },
             onSelectQueuePane: nil,
             onClose: onClose
           )
@@ -389,12 +416,12 @@ struct FullPlayerView: View {
         }
       }
     }
-    .ignoresSafeArea()
     .background {
       ArtworkBlurredGradientBackdrop(
         initialArtwork: initialArtwork,
         initialArtworkKey: initialArtworkKey,
         initialPalette: initialPalette,
+        isTransitioning: isTransitioning,
         onPaletteExtracted: { titleTint, subtitleTint in
           titleAccentColor = titleTint
           subtitleAccentColor = subtitleTint
@@ -405,11 +432,11 @@ struct FullPlayerView: View {
     .environment(\.playerScrubberFillColor, titleAccentColor)
     .environment(\.playerLyricsHighlightColor, titleAccentColor)
     .environment(\.playerLyricsSecondaryColor, subtitleAccentColor.opacity(0.62))
-    .toolbar(.hidden, for: .windowToolbar)
     .modifier(NewPlaylistAlert())
     .modifier(SongInfoHostModifier())
     .modifier(DeleteConfirmHostModifier())
-    .task(id: "\(player?.currentTrack?.id ?? "")#\(lyricsHeaderRevision)") {
+    .task(id: "\(player?.currentTrack?.id ?? "")#\(lyricsHeaderRevision)#\(isTransitioning)") {
+      guard !isTransitioning else { return }
       await refreshHeaderLyrics()
     }
     .onReceive(NotificationCenter.default.publisher(for: .timbreLyricsDidChange)) { note in
@@ -485,6 +512,11 @@ struct FullPlayerView: View {
       headerLyricsSource = nil
       return
     }
+    if lyricsHeaderRevision == 0, let cached = cachedHeaderLyricsByTrackID[track.id] {
+      headerLyrics = cached.0
+      headerLyricsSource = cached.1
+      return
+    }
     let embedded = await library.embeddedLyrics(for: track)
     guard track.id == player?.currentTrack?.id else { return }
     let found = lyricsStore.lyrics(
@@ -494,59 +526,42 @@ struct FullPlayerView: View {
       trackTitle: track.title,
       trackArtist: track.artist
     )
-    headerLyrics = found?.0
-    headerLyricsSource = found?.1
+    let pair: (Lyrics?, LyricsSource?) = (found?.0, found?.1)
+    cachedHeaderLyricsByTrackID[track.id] = pair
+    headerLyrics = pair.0
+    headerLyricsSource = pair.1
   }
 
-  private var sideColumn: some View {
-    VStack(spacing: 0) {
-      HStack(spacing: 10) {
-        RoundedSidePaneSwitcher(
-          selection: Binding(
-            get: { sidePane },
-            set: { newValue in
-              guard newValue != sidePane else { return }
-              withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
-                sidePane = newValue
-              }
-            }
-          )
-        )
+  private func sideColumn(onClose: (() -> Void)?) -> some View {
+    let isLyrics = sidePane == .lyrics
+    let isQueue = sidePane == .queue
 
-        if sidePane == .lyrics {
-          lyricsHeaderMenuButton
-        } else {
-          sidePaneMenuButton
-        }
-      }
-      .padding(.top, 24)
-      .padding(.bottom, 6)
-      .padding(.horizontal, 20)
-
+    return ZStack(alignment: .bottomTrailing) {
       ZStack {
         LyricsView(embedded: true, allowsHoverTranslationToggle: true)
+          .padding(.top, 28)
           .background(Color.clear)
-          .opacity(sidePane == .lyrics ? 1 : 0)
-          .offset(x: reduceMotion ? 0 : (sidePane == .lyrics ? 0 : -TimbreMotion.peerSlideOffset))
-          .allowsHitTesting(sidePane == .lyrics)
-          .accessibilityHidden(sidePane != .lyrics)
+          .opacity(isLyrics ? 1 : 0)
+          .offset(x: reduceMotion ? 0 : (isLyrics ? 0 : -TimbreMotion.peerSlideOffset))
+          .allowsHitTesting(isLyrics)
+          .accessibilityHidden(!isLyrics)
 
-        NavigationStack {
-          QueuesView(
-            embeddedInInspector: true,
-            isFullPlayerInspector: true,
-            autoScrollToPlayingTrack: sidePane == .queue
+        QueuesView(
+          embeddedInInspector: true,
+          isFullPlayerInspector: true,
+          autoScrollToPlayingTrack: isQueue,
+          showsToolbarActions: false
+        )
+        .padding(.top, 28)
+        .modifier(InlineNavTitleDisplayModifier())
+        .scrollContentBackground(.hidden)
+        .background(Color.clear)
+        .background {
+          TransparentNavigationContainerApplier(
+            isEnabled: true,
+            refreshTrigger: sidePane
           )
-          .modifier(InlineNavTitleDisplayModifier())
-          .scrollContentBackground(.hidden)
-          .background(Color.clear)
-          .background {
-            TransparentNavigationContainerApplier(
-              isEnabled: true,
-              refreshTrigger: sidePane
-            )
-            .allowsHitTesting(false)
-          }
+          .allowsHitTesting(false)
         }
         .background(Color.clear)
         .mask {
@@ -554,17 +569,92 @@ struct FullPlayerView: View {
             bottomFadeMask(height: proxy.size.height)
           }
         }
-        .opacity(sidePane == .queue ? 1 : 0)
-        .offset(x: reduceMotion ? 0 : (sidePane == .queue ? 0 : TimbreMotion.peerSlideOffset))
-        .allowsHitTesting(sidePane == .queue)
-        .accessibilityHidden(sidePane != .queue)
+        .opacity(isQueue ? 1 : 0)
+        .offset(x: reduceMotion ? 0 : (isQueue ? 0 : TimbreMotion.peerSlideOffset))
+        .allowsHitTesting(isQueue)
+        .accessibilityHidden(!isQueue)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color.clear)
       .clipped()
-      .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: sidePane)
+
+      CombinedSidePaneCapsule(
+        selection: Binding(
+          get: { sidePane },
+          set: { newValue in
+            guard newValue != sidePane else { return }
+            withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
+              sidePane = newValue
+            }
+          }
+        ),
+        isTransitioning: isTransitioning,
+        onClose: onClose
+      )
+      .padding(.trailing, 20)
+      .padding(.bottom, 18)
     }
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color.clear)
+    .animation(
+      isTransitioning ? nil : TimbreMotion.viewSwitch(reduceMotion: reduceMotion),
+      value: sidePane
+    )
+    .onDisappear {
+    }
+  }
+
+  private struct SidePaneCloseButton: View {
+    var isTransitioning: Bool = false
+    var onClose: (() -> Void)? = nil
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dismiss) private var dismiss
+    @State private var isHovered = false
+    @State private var isPressed = false
+    @State private var isClosing = false
+
+    private func performClose() {
+      guard !isClosing, !isTransitioning else { return }
+      isClosing = true
+      isPressed = false
+      if let onClose {
+        onClose()
+      } else {
+        dismiss()
+      }
+    }
+
+    var body: some View {
+      Button(action: performClose) {
+        Image(systemName: "xmark")
+          .font(.body.weight(.semibold))
+          .foregroundStyle(Color.white.opacity(0.95))
+          .frame(width: 32, height: 32)
+          .clipShape(Circle())
+          .contentShape(Circle())
+          .applyCloseButtonCircleGlass(
+            isHovered: isHovered,
+            isPressed: isPressed,
+            isTransitioning: isTransitioning
+          )
+      }
+      .buttonStyle(CloseButtonPressStyle(isPressed: $isPressed))
+      .keyboardShortcut(.cancelAction)
+      .accessibilityLabel(L10n.tr("Close"))
+      .help(L10n.tr("Close"))
+      .onHover { isHovered = $0 }
+      .animation(
+        isTransitioning ? nil : TimbreMotion.microInteraction(reduceMotion: reduceMotion),
+        value: isHovered
+      )
+      .onChange(of: isTransitioning) { _, active in
+        if !active {
+          isClosing = false
+          isPressed = false
+        }
+      }
+    }
   }
 
   @ViewBuilder
@@ -584,7 +674,7 @@ struct FullPlayerView: View {
         .foregroundStyle(Color.white.opacity(0.95))
         .frame(width: 28, height: 28)
         .contentShape(Circle())
-        .applyMenuCircleGlass()
+        .applyMenuCircleGlass(isTransitioning: isTransitioning)
     }
     .buttonStyle(.plain)
     .disabled(player?.currentTrack == nil)
@@ -594,21 +684,7 @@ struct FullPlayerView: View {
   @ViewBuilder
   private var sidePaneMenuButton: some View {
     Menu {
-      if sidePane == .lyrics {
-        Button(L10n.tr("Queue")) {
-          withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
-            sidePane = .queue
-          }
-        }
-      } else {
-        Button(L10n.tr("Lyrics")) {
-          withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
-            sidePane = .lyrics
-          }
-        }
-      }
       if let track = player?.currentTrack {
-        Divider()
         TrackMenuItems(ids: [track.id], favouriteID: track.id)
       }
     } label: {
@@ -617,7 +693,7 @@ struct FullPlayerView: View {
         .foregroundStyle(Color.white.opacity(0.95))
         .frame(width: 28, height: 28)
         .contentShape(Circle())
-        .applyMenuCircleGlass()
+        .applyMenuCircleGlass(isTransitioning: isTransitioning)
     }
     .buttonStyle(.plain)
     .accessibilityLabel(L10n.tr("More options"))
@@ -631,13 +707,16 @@ private struct TransparentNavigationContainerApplier<Trigger: Equatable>: NSView
   func makeNSView(context: Context) -> NSView {
     let view = NSView(frame: .zero)
     view.alphaValue = 0.001
-    DispatchQueue.main.async {
-      applyTransparency(to: view)
+    if isEnabled {
+      DispatchQueue.main.async {
+        applyTransparency(to: view)
+      }
     }
     return view
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {
+    guard isEnabled else { return }
     DispatchQueue.main.async {
       applyTransparency(to: nsView)
     }
@@ -660,8 +739,105 @@ private struct TransparentNavigationContainerApplier<Trigger: Equatable>: NSView
   }
 }
 
+
+private struct CombinedSidePaneCapsule: View {
+  @Binding var selection: FullPlayerView.SidePane
+  var isTransitioning: Bool = false
+  var onClose: (() -> Void)? = nil
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.dismiss) private var dismiss
+  @State private var isHoveredToggle = false
+  @State private var isHoveredClose = false
+  @State private var isPressedClose = false
+  @State private var isClosing = false
+
+  private var nextPane: FullPlayerView.SidePane {
+    selection == .lyrics ? .queue : .lyrics
+  }
+
+  private func performClose() {
+    guard !isClosing, !isTransitioning else { return }
+    isClosing = true
+    isPressedClose = false
+    if let onClose {
+      onClose()
+    } else {
+      dismiss()
+    }
+  }
+
+  var body: some View {
+    HStack(spacing: 4) {
+      Button {
+        withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
+          selection = nextPane
+        }
+      } label: {
+        Image(systemName: selection.systemImage)
+          .font(.system(size: 15, weight: .semibold))
+          .symbolVariant(.fill)
+          .foregroundStyle(Color.white)
+          .contentTransition(.symbolEffect(.replace))
+          .frame(width: 44, height: 34)
+          .background {
+            Capsule()
+              .fill(Color.white.opacity(isHoveredToggle ? 0.24 : 0.16))
+          }
+          .clipShape(Capsule())
+          .contentShape(Capsule())
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(
+        selection == .lyrics ? L10n.tr("Switch to Queue") : L10n.tr("Switch to Lyrics")
+      )
+      .help(nextPane.localizedTitle)
+      .onHover { isHoveredToggle = $0 }
+
+      Button(action: performClose) {
+        Image(systemName: "xmark")
+          .font(.system(size: 14, weight: .semibold))
+          .foregroundStyle(Color.white.opacity(0.95))
+          .frame(width: 36, height: 34)
+          .background {
+            Capsule()
+              .fill(
+                isPressedClose
+                  ? Color.white.opacity(0.24)
+                  : (isHoveredClose ? Color.white.opacity(0.14) : Color.clear)
+              )
+          }
+          .clipShape(Capsule())
+          .contentShape(Capsule())
+      }
+      .buttonStyle(CloseButtonPressStyle(isPressed: $isPressedClose))
+      .keyboardShortcut(.cancelAction)
+      .accessibilityLabel(L10n.tr("Close"))
+      .help(L10n.tr("Close"))
+      .onHover { isHoveredClose = $0 }
+    }
+    .padding(3)
+    .applySwitcherGlass(isTransitioning: isTransitioning)
+    .animation(
+      isTransitioning ? nil : TimbreMotion.microInteraction(reduceMotion: reduceMotion),
+      value: isHoveredToggle
+    )
+    .animation(
+      isTransitioning ? nil : TimbreMotion.microInteraction(reduceMotion: reduceMotion),
+      value: isHoveredClose
+    )
+    .onChange(of: isTransitioning) { _, active in
+      if !active {
+        isClosing = false
+        isPressedClose = false
+      }
+    }
+  }
+}
+
 private struct RoundedSidePaneSwitcher: View {
   @Binding var selection: FullPlayerView.SidePane
+  var isTransitioning: Bool = false
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Namespace private var pillNamespace
   @State private var hoveredPane: FullPlayerView.SidePane?
@@ -674,15 +850,15 @@ private struct RoundedSidePaneSwitcher: View {
         Button {
           selection = pane
         } label: {
-          Text(pane.localizedTitle)
-            .font(.subheadline.weight(isSelected ? .semibold : .medium))
-            .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.80))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
+          Image(systemName: pane.systemImage)
+            .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
+            .symbolVariant(isSelected ? .fill : .none)
+            .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.78))
+            .frame(width: 40, height: 32)
             .background {
               if isSelected {
                 Capsule()
-                  .fill(Color.white.opacity(0.16))
+                  .fill(Color.white.opacity(0.20))
                   .matchedGeometryEffect(
                     id: "activePanePill",
                     in: pillNamespace,
@@ -690,29 +866,39 @@ private struct RoundedSidePaneSwitcher: View {
                   )
               } else if isHovered {
                 Capsule()
-                  .fill(Color.white.opacity(0.08))
+                  .fill(Color.white.opacity(0.09))
               }
             }
             .clipShape(Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(pane.localizedTitle)
+        .help(pane.localizedTitle)
         .onHover { hovering in
           hoveredPane = hovering ? pane : (hoveredPane == pane ? nil : hoveredPane)
         }
       }
     }
-    .padding(3)
-    .applySwitcherGlass()
-    .animation(TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: selection)
-    .animation(TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: hoveredPane)
+    .padding(4)
+    .applySwitcherGlass(isTransitioning: isTransitioning)
+    .animation(
+      isTransitioning ? nil : TimbreMotion.microInteraction(reduceMotion: reduceMotion),
+      value: selection
+    )
+    .animation(
+      isTransitioning ? nil : TimbreMotion.microInteraction(reduceMotion: reduceMotion),
+      value: hoveredPane
+    )
   }
 }
 
 private struct TranslucentLGCircleModifier: ViewModifier {
+  var isTransitioning: Bool = false
+
   func body(content: Content) -> some View {
     Group {
-      if #available(macOS 26.0, *) {
+      if #available(macOS 26.0, *), !isTransitioning {
         content
           .glassEffect(.regular.tint(Color.white.opacity(0.07)).interactive(), in: .circle)
       } else {
@@ -740,9 +926,11 @@ private struct TranslucentLGCircleModifier: ViewModifier {
 }
 
 private struct TranslucentLGCapsuleModifier: ViewModifier {
+  var isTransitioning: Bool = false
+
   func body(content: Content) -> some View {
     Group {
-      if #available(macOS 26.0, *) {
+      if #available(macOS 26.0, *), !isTransitioning {
         content
           .glassEffect(.regular.tint(Color.white.opacity(0.06)), in: .capsule)
       } else {
@@ -771,9 +959,11 @@ private struct TranslucentLGCapsuleModifier: ViewModifier {
 }
 
 extension View {
-  fileprivate func applyCloseButtonCircleGlass(isHovered: Bool, isPressed: Bool) -> some View {
+  fileprivate func applyCloseButtonCircleGlass(
+    isHovered: Bool, isPressed: Bool, isTransitioning: Bool = false
+  ) -> some View {
     self
-      .modifier(TranslucentLGCircleModifier())
+      .modifier(TranslucentLGCircleModifier(isTransitioning: isTransitioning))
       .overlay {
         Circle()
           .fill(
@@ -785,42 +975,18 @@ extension View {
       }
   }
 
-  fileprivate func applySwitcherGlass() -> some View {
-    modifier(TranslucentLGCapsuleModifier())
+  fileprivate func applySwitcherGlass(isTransitioning: Bool = false) -> some View {
+    modifier(TranslucentLGCapsuleModifier(isTransitioning: isTransitioning))
   }
 
-  fileprivate func applyMenuCircleGlass() -> some View {
-    modifier(TranslucentLGCircleModifier())
+  fileprivate func applyMenuCircleGlass(isTransitioning: Bool = false) -> some View {
+    modifier(TranslucentLGCircleModifier(isTransitioning: isTransitioning))
   }
 }
 
 private struct InlineNavTitleDisplayModifier: ViewModifier {
   func body(content: Content) -> some View {
     content
-  }
-}
-
-private struct CenteredFadingDivider: View {
-  var body: some View {
-    Rectangle()
-      .fill(Color.white.opacity(0.18))
-      .frame(width: 1)
-      .frame(maxHeight: .infinity)
-      .mask {
-        LinearGradient(
-          stops: [
-            .init(color: .clear, location: 0.0),
-            .init(color: .black, location: 0.18),
-            .init(color: .black, location: 0.82),
-            .init(color: .clear, location: 1.0),
-          ],
-          startPoint: .top,
-          endPoint: .bottom
-        )
-      }
-      .padding(.vertical, 20)
-      .allowsHitTesting(false)
-      .accessibilityHidden(true)
   }
 }
 
@@ -926,8 +1092,15 @@ private struct PlayerPage: View {
   let showsClose: Bool
   let activeSidePane: FullPlayerView.SidePane?
   let isLyricsOverlayOpen: Bool
+  let isTransitioning: Bool
   let titleColor: Color
   let subtitleColor: Color
+  let headerLyrics: Lyrics?
+  let headerLyricsSource: LyricsSource?
+  @Binding var showLyricsImporter: Bool
+  @Binding var showLyricsCloudSearch: Bool
+  @Binding var lyricsImportError: String?
+  let onLyricsChanged: () -> Void
   let onSelectQueuePane: (() -> Void)?
   let onClose: (() -> Void)?
   @Environment(PlayerController.self) private var player
@@ -963,11 +1136,13 @@ private struct PlayerPage: View {
         .compositingGroup()
         .scaleEffect(reduceMotion ? 1.0 : (player.isPlaying ? 1.0 : 0.88))
         .animation(
-          reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78),
+          isTransitioning || reduceMotion
+            ? nil : .spring(response: 0.42, dampingFraction: 0.78),
           value: player.isPlaying
         )
         .animation(
-          reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86),
+          isTransitioning || reduceMotion
+            ? nil : .spring(response: 0.38, dampingFraction: 0.86),
           value: track.id
         )
         .padding(.horizontal, 12)
@@ -1018,7 +1193,8 @@ private struct PlayerPage: View {
               .transition(metadataTransition)
             }
             .animation(
-              reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88),
+              isTransitioning || reduceMotion
+                ? nil : .spring(response: 0.34, dampingFraction: 0.88),
               value: track.id
             )
             Spacer(minLength: 4)
@@ -1040,6 +1216,19 @@ private struct PlayerPage: View {
 
               Menu {
                 TrackMenuItems(ids: [track.id], favouriteID: track.id)
+                Divider()
+                Menu {
+                  LyricsMenuContent(
+                    lyrics: headerLyrics,
+                    source: headerLyricsSource,
+                    showImporter: $showLyricsImporter,
+                    showCloudSearch: $showLyricsCloudSearch,
+                    importError: $lyricsImportError,
+                    onLyricsChanged: onLyricsChanged
+                  )
+                } label: {
+                  Label(L10n.tr("Lyrics"), systemImage: "quote.bubble")
+                }
               } label: {
                 Image(systemName: "ellipsis.circle")
                   .font(.title2)
@@ -1125,8 +1314,14 @@ private struct PlayerPage: View {
     .frame(maxWidth: 560)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .padding(.horizontal, 24)
-    .padding(.top, showsClose ? 24 : 20)
+    .padding(.top, showsClose ? 24 : 48)
     .padding(.bottom, 14)
+    .onChange(of: isTransitioning) { _, active in
+      if !active {
+        isClosing = false
+        isClosePressed = false
+      }
+    }
   }
 
   private var artworkTransition: AnyTransition {
@@ -1167,7 +1362,7 @@ private struct PlayerPage: View {
   }
 
   private func performClose() {
-    guard !isClosing else { return }
+    guard !isClosing, !isTransitioning else { return }
     isClosing = true
     isClosePressed = false
 
@@ -1188,7 +1383,8 @@ private struct PlayerPage: View {
         .contentShape(Circle())
         .applyCloseButtonCircleGlass(
           isHovered: isCloseHovered,
-          isPressed: isClosePressed
+          isPressed: isClosePressed,
+          isTransitioning: isTransitioning
         )
     }
     .buttonStyle(CloseButtonPressStyle(isPressed: $isClosePressed))
@@ -1197,7 +1393,7 @@ private struct PlayerPage: View {
     .help(L10n.tr("Close"))
     .onHover { isCloseHovered = $0 }
     .animation(
-      TimbreMotion.microInteraction(reduceMotion: reduceMotion),
+      isTransitioning ? nil : TimbreMotion.microInteraction(reduceMotion: reduceMotion),
       value: isCloseHovered
     )
   }
@@ -1307,6 +1503,7 @@ private struct ConditionalCancelShortcutModifier: ViewModifier {
 
 private struct ArtworkBlurredGradientBackdrop: View {
   var onPaletteExtracted: ((Color, Color) -> Void)? = nil
+  var isTransitioning: Bool = false
 
   @Environment(PlayerController.self) private var player
   @Environment(LibraryStore.self) private var library
@@ -1320,9 +1517,11 @@ private struct ArtworkBlurredGradientBackdrop: View {
     initialArtwork: NSImage? = nil,
     initialArtworkKey: String? = nil,
     initialPalette: PlayerExtractedPalette = .fallback,
+    isTransitioning: Bool = false,
     onPaletteExtracted: ((Color, Color) -> Void)? = nil
   ) {
     self.onPaletteExtracted = onPaletteExtracted
+    self.isTransitioning = isTransitioning
     _palette = State(initialValue: initialPalette)
     _activeKey = State(initialValue: initialArtworkKey)
     if let initialArtwork {
@@ -1372,11 +1571,13 @@ private struct ArtworkBlurredGradientBackdrop: View {
       )
     }
     .animation(
-      (!reduceMotion && allowTrackPaletteCrossfade) ? .easeInOut(duration: 0.35) : nil,
+      (!reduceMotion && allowTrackPaletteCrossfade && !isTransitioning)
+        ? .easeInOut(duration: 0.35) : nil,
       value: palette
     )
     .animation(
-      (!reduceMotion && allowTrackPaletteCrossfade) ? .easeInOut(duration: 0.35) : nil,
+      (!reduceMotion && allowTrackPaletteCrossfade && !isTransitioning)
+        ? .easeInOut(duration: 0.35) : nil,
       value: activeKey
     )
     .background(Color(red: 0.10, green: 0.08, blue: 0.14))
@@ -1384,7 +1585,10 @@ private struct ArtworkBlurredGradientBackdrop: View {
     .clipped()
     .allowsHitTesting(false)
     .accessibilityHidden(true)
-    .task(id: key) {
+    .task(id: "\(key ?? "")#\(isTransitioning)") {
+      if isTransitioning && backdropImage != nil && activeKey == key {
+        return
+      }
       await applyArtworkAsync(for: key)
     }
     .onAppear {

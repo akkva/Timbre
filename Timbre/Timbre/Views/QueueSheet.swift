@@ -195,7 +195,7 @@ private struct QueuesContentView: View {
     .navigationTitle(L10n.tr("Queues"))
     .modifier(QueueInlineNavTitleModifier())
     .toolbar {
-      if showsToolbarActions {
+      if showsToolbarActions && !isFullPlayerInspector {
         ToolbarItemGroup(placement: .automatic) {
           Button(L10n.tr("Clear This Queue"), systemImage: "eraser") {
             clearingQueue = viewed
