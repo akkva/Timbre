@@ -13,6 +13,28 @@ private struct SidebarInspectorInlineNavTitleModifier: ViewModifier {
   }
 }
 
+private struct BottomFadeMaskModifier: ViewModifier {
+  var fadeHeight: CGFloat = 28
+
+  func body(content: Content) -> some View {
+    content.mask {
+      GeometryReader { proxy in
+        let height = proxy.size.height
+        let effectiveFade = max(min(fadeHeight, height * 0.25), 0)
+        VStack(spacing: 0) {
+          Color.black
+          LinearGradient(
+            colors: [.black, .clear],
+            startPoint: .top,
+            endPoint: .bottom
+          )
+          .frame(height: effectiveFade)
+        }
+      }
+    }
+  }
+}
+
 private nonisolated struct DetailHorizontalBounds: Equatable, Sendable {
   var leadingInset: CGFloat = 0
   var trailingInset: CGFloat = 0
@@ -386,6 +408,7 @@ struct SidebarRootView: View {
       .animation(
         TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: library.playlists.map(\.id))
     }
+    .modifier(BottomFadeMaskModifier())
     .navigationSplitViewColumnWidth(
       min: Self.sidebarMinWidth, ideal: Self.sidebarIdealWidth, max: Self.sidebarMaxWidth
     )
@@ -486,6 +509,7 @@ struct SidebarRootView: View {
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .clipped()
+    .modifier(BottomFadeMaskModifier())
     .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: activePanel)
   }
 
