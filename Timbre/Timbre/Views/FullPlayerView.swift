@@ -146,6 +146,7 @@ private final class ExtractedPaletteBox: NSObject {
 
 enum PlayerPaletteCache {
   private static let lock = NSLock()
+  private static let sharedCIContext = CIContext(options: [.useSoftwareRenderer: false])
 
   private static let paletteCache: NSCache<NSString, ExtractedPaletteBox> = {
     let c = NSCache<NSString, ExtractedPaletteBox>()
@@ -189,17 +190,18 @@ enum PlayerPaletteCache {
 
   nonisolated private static func applyGaussianBlur(to image: NSImage, radius: CGFloat) -> NSImage?
   {
-    guard let tiff = image.tiffRepresentation,
-      let ciImage = CIImage(data: tiff)
-    else { return nil }
+    var rect = NSRect(origin: .zero, size: image.size)
+    guard let cgSource = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else {
+      return nil
+    }
+    let ciImage = CIImage(cgImage: cgSource)
     let filter = CIFilter(name: "CIGaussianBlur")
     filter?.setValue(ciImage, forKey: kCIInputImageKey)
     filter?.setValue(radius, forKey: kCIInputRadiusKey)
     guard let output = filter?.outputImage else { return nil }
     let extent = ciImage.extent.insetBy(dx: -radius * 1.5, dy: -radius * 1.5)
     let cropped = output.cropped(to: extent)
-    let ctx = CIContext(options: [.useSoftwareRenderer: false])
-    guard let cgImage = ctx.createCGImage(cropped, from: extent) else { return nil }
+    guard let cgImage = sharedCIContext.createCGImage(cropped, from: extent) else { return nil }
     return NSImage(cgImage: cgImage, size: NSSize(width: extent.width, height: extent.height))
   }
 
@@ -297,19 +299,24 @@ struct FullPlayerView: View {
   @State private var headerLyrics: Lyrics?
   @State private var headerLyricsSource: LyricsSource?
   @State private var lyricsHeaderRevision = 0
+  @State private var lyricsPreferences = LyricsPreferencesStore()
   @State private var titleAccentColor: Color
   @State private var subtitleAccentColor: Color
+  @State private var pendingTwoColumnReset = false
 
   private let initialArtwork: NSImage?
+  private let initialArtworkKey: String?
   private let initialPalette: PlayerExtractedPalette
 
   init(
     initialArtwork: NSImage? = nil,
+    initialArtworkKey: String? = nil,
     initialPalette: PlayerExtractedPalette? = nil,
     onClose: (() -> Void)? = nil
   ) {
     self.onClose = onClose
     self.initialArtwork = initialArtwork
+    self.initialArtworkKey = initialArtworkKey
     let palette = initialPalette ?? PlayerExtractedPalette.extract(from: initialArtwork)
     self.initialPalette = palette
     _titleAccentColor = State(initialValue: palette.titleTint)
@@ -373,9 +380,12 @@ struct FullPlayerView: View {
       .frame(width: proxy.size.width, height: proxy.size.height)
       .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: showLyricsOverlay)
       .onChange(of: twoColumn) { _, isTwoColumn in
-        if isTwoColumn && showLyricsOverlay {
+        guard isTwoColumn, showLyricsOverlay, !pendingTwoColumnReset else { return }
+        pendingTwoColumnReset = true
+        DispatchQueue.main.async {
           showLyricsOverlay = false
           sidePane = .lyrics
+          pendingTwoColumnReset = false
         }
       }
     }
@@ -383,6 +393,7 @@ struct FullPlayerView: View {
     .background {
       ArtworkBlurredGradientBackdrop(
         initialArtwork: initialArtwork,
+        initialArtworkKey: initialArtworkKey,
         initialPalette: initialPalette,
         onPaletteExtracted: { titleTint, subtitleTint in
           titleAccentColor = titleTint
@@ -404,6 +415,9 @@ struct FullPlayerView: View {
     .onReceive(NotificationCenter.default.publisher(for: .timbreLyricsDidChange)) { note in
       let changedID = note.object as? String
       if changedID == nil || changedID == player?.currentTrack?.id {
+        if changedID == nil {
+          lyricsPreferences.reload()
+        }
         lyricsHeaderRevision += 1
       }
     }
@@ -424,7 +438,11 @@ struct FullPlayerView: View {
       if let track = player?.currentTrack {
         let audioURL = library?.url(for: track)
         let canExport = lyricsStore.canExportSidecar(for: audioURL)
-        CloudLyricsPickerSheet(track: track, canExportSidecar: canExport) { text, exportSidecar in
+        CloudLyricsPickerSheet(
+          track: track,
+          canExportSidecar: canExport,
+          preferences: lyricsPreferences
+        ) { text, exportSidecar in
           try lyricsStore.saveImportedLyrics(text: text, trackID: track.id)
           if exportSidecar, let audioURL {
             try lyricsStore.exportSidecarLyrics(text: text, for: audioURL)
@@ -445,6 +463,19 @@ struct FullPlayerView: View {
       Button(L10n.tr("OK"), role: .cancel) {}
     } message: {
       Text(lyricsImportError ?? "")
+    }
+  }
+
+  private func bottomFadeMask(height: CGFloat) -> some View {
+    let fadeHeight = max(min(58, height * 0.25), 0)
+    return VStack(spacing: 0) {
+      Color.black
+      LinearGradient(
+        colors: [.black, .clear],
+        startPoint: .top,
+        endPoint: .bottom
+      )
+      .frame(height: fadeHeight)
     }
   }
 
@@ -518,6 +549,11 @@ struct FullPlayerView: View {
           }
         }
         .background(Color.clear)
+        .mask {
+          GeometryReader { proxy in
+            bottomFadeMask(height: proxy.size.height)
+          }
+        }
         .opacity(sidePane == .queue ? 1 : 0)
         .offset(x: reduceMotion ? 0 : (sidePane == .queue ? 0 : TimbreMotion.peerSlideOffset))
         .allowsHitTesting(sidePane == .queue)
@@ -881,6 +917,11 @@ private struct FullPlayerPlayPauseButtonStyle: ButtonStyle {
   }
 }
 
+private enum TrackSwitchDirection {
+  case forward
+  case backward
+}
+
 private struct PlayerPage: View {
   let showsClose: Bool
   let activeSidePane: FullPlayerView.SidePane?
@@ -899,6 +940,8 @@ private struct PlayerPage: View {
   @State private var isClosePressed = false
   @State private var isClosing = false
   @State private var artworkDragOffset: CGFloat = 0
+  @State private var switchDirection: TrackSwitchDirection = .forward
+  @State private var isVolumeExpanded = false
 
   private let lowerSectionHorizontalPadding: CGFloat = 46
 
@@ -912,80 +955,138 @@ private struct PlayerPage: View {
         .zIndex(10)
       }
       if let track = player.currentTrack {
-        ArtworkView(artworkKey: track.artworkKey)
-          .id(track.id)
-          .padding(.horizontal, 12)
-          .offset(x: reduceMotion ? 0 : artworkDragOffset)
-          .frame(maxHeight: .infinity)
-          .contentShape(Rectangle())
-          .gesture(
-            DragGesture(minimumDistance: 24)
-              .onChanged { value in
-                guard abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
-                  return
-                }
-                artworkDragOffset = reduceMotion ? 0 : value.translation.width * 0.35
+        ZStack {
+          ArtworkView(artworkKey: track.artworkKey)
+            .id(track.id)
+            .transition(artworkTransition)
+        }
+        .compositingGroup()
+        .scaleEffect(reduceMotion ? 1.0 : (player.isPlaying ? 1.0 : 0.88))
+        .animation(
+          reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.78),
+          value: player.isPlaying
+        )
+        .animation(
+          reduceMotion ? nil : .spring(response: 0.38, dampingFraction: 0.86),
+          value: track.id
+        )
+        .padding(.horizontal, 12)
+        .offset(x: reduceMotion ? 0 : artworkDragOffset)
+        .frame(maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+          DragGesture(minimumDistance: 24)
+            .onChanged { value in
+              guard abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
+                return
               }
-              .onEnded { value in
-                if abs(value.translation.width) > abs(value.translation.height) {
-                  if value.translation.width < -60 || value.predictedEndTranslation.width < -100 {
-                    player.next()
-                  } else if value.translation.width > 60
-                    || value.predictedEndTranslation.width > 100
-                  {
-                    player.previous()
-                  }
-                }
-                withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
-                  artworkDragOffset = 0
+              artworkDragOffset = reduceMotion ? 0 : value.translation.width * 0.35
+            }
+            .onEnded { value in
+              if abs(value.translation.width) > abs(value.translation.height) {
+                if value.translation.width > 60 || value.predictedEndTranslation.width > 100 {
+                  switchDirection = .forward
+                  player.next()
+                } else if value.translation.width < -60
+                  || value.predictedEndTranslation.width < -100
+                {
+                  switchDirection = .backward
+                  player.previous()
                 }
               }
-          )
-          .accessibilityLabel(L10n.tr("Artwork"))
-          .zIndex(0)
+              withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
+                artworkDragOffset = 0
+              }
+            }
+        )
+        .accessibilityLabel(L10n.tr("Artwork"))
+        .zIndex(0)
 
         VStack(spacing: 12) {
           HStack(alignment: .center, spacing: 8) {
-            VStack(alignment: .leading, spacing: 4) {
-              Text(track.title)
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(titleColor)
-                .lineLimit(2)
-                .contentTransition(.opacity)
-              Text("\(L10n.displayArtist(track.artist)) — \(L10n.displayAlbum(track.album))")
-                .foregroundStyle(subtitleColor)
-                .lineLimit(1)
-                .contentTransition(.opacity)
+            ZStack(alignment: .leading) {
+              VStack(alignment: .leading, spacing: 4) {
+                Text(track.title)
+                  .font(.title2.weight(.semibold))
+                  .foregroundStyle(titleColor)
+                  .lineLimit(2)
+                Text("\(L10n.displayArtist(track.artist)) — \(L10n.displayAlbum(track.album))")
+                  .foregroundStyle(subtitleColor)
+                  .lineLimit(1)
+              }
+              .id(track.id)
+              .transition(metadataTransition)
             }
-            .animation(TimbreMotion.contentChange(reduceMotion: reduceMotion), value: track.id)
+            .animation(
+              reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.88),
+              value: track.id
+            )
             Spacer(minLength: 4)
             let isFavourite = library.isFavourite(track.id)
-            Button {
-              library.toggleFavourite(track.id)
-            } label: {
-              Image(systemName: isFavourite ? "heart.fill" : "heart")
-                .font(.title2)
-                .foregroundStyle(isFavourite ? titleColor : titleColor.opacity(0.82))
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.borderless)
-            .contentTransition(.symbolEffect(.replace))
-            .symbolEffect(.bounce, value: reduceMotion ? false : isFavourite)
-            .accessibilityLabel(L10n.tr("Favourite"))
+            HStack(spacing: 2) {
+              Button {
+                library.toggleFavourite(track.id)
+              } label: {
+                Image(systemName: isFavourite ? "heart.fill" : "heart")
+                  .font(.title2)
+                  .foregroundStyle(isFavourite ? titleColor : titleColor.opacity(0.82))
+                  .frame(minWidth: 40, minHeight: 40)
+                  .contentShape(Rectangle())
+              }
+              .buttonStyle(.borderless)
+              .contentTransition(.symbolEffect(.replace))
+              .symbolEffect(.bounce, value: reduceMotion ? false : isFavourite)
+              .accessibilityLabel(L10n.tr("Favourite"))
 
-            Menu {
-              TrackMenuItems(ids: [track.id], favouriteID: track.id)
-            } label: {
-              Image(systemName: "ellipsis.circle")
-                .font(.title2)
-                .foregroundStyle(titleColor.opacity(0.88))
-                .frame(width: 36, height: 36)
-                .clipShape(Circle())
-                .contentShape(Circle())
+              Menu {
+                TrackMenuItems(ids: [track.id], favouriteID: track.id)
+              } label: {
+                Image(systemName: "ellipsis.circle")
+                  .font(.title2)
+                  .foregroundStyle(titleColor.opacity(0.88))
+                  .frame(width: 36, height: 36)
+                  .clipShape(Circle())
+                  .contentShape(Circle())
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel(L10n.tr("Song options"))
+
+              volumeButton
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(L10n.tr("Song options"))
+            .opacity(isVolumeExpanded ? 0 : 1)
+            .allowsHitTesting(!isVolumeExpanded)
+            .accessibilityHidden(isVolumeExpanded)
+            .overlay(alignment: .trailing) {
+              if isVolumeExpanded {
+                FullPlayerVolumePill(
+                  volume: player.volume,
+                  isMuted: player.isMuted,
+                  tintColor: titleColor,
+                  onToggleMute: { player.toggleMute() },
+                  onChangeVolume: { newVal in
+                    if player.isMuted && newVal > 0.001 {
+                      player.toggleMute()
+                    }
+                    player.volume = Float(newVal)
+                  },
+                  onDismiss: {
+                    withAnimation(
+                      reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)
+                    ) {
+                      isVolumeExpanded = false
+                    }
+                  }
+                )
+                .transition(.scale(scale: 0.92, anchor: .trailing).combined(with: .opacity))
+                .zIndex(10)
+              }
+            }
+            .onChange(of: track.id) { _, _ in
+              isVolumeExpanded = false
+            }
+            .onDisappear {
+              isVolumeExpanded = false
+            }
           }
 
           PlaybackScrubber()
@@ -1026,6 +1127,43 @@ private struct PlayerPage: View {
     .padding(.horizontal, 24)
     .padding(.top, showsClose ? 24 : 20)
     .padding(.bottom, 14)
+  }
+
+  private var artworkTransition: AnyTransition {
+    guard !reduceMotion else { return .opacity }
+    switch switchDirection {
+    case .forward:
+      return .asymmetric(
+        insertion: .scale(scale: 1.04)
+          .combined(with: .offset(x: -20))
+          .combined(with: .opacity),
+        removal: .scale(scale: 0.92)
+          .combined(with: .offset(x: 16))
+          .combined(with: .opacity)
+      )
+    case .backward:
+      return .asymmetric(
+        insertion: .scale(scale: 1.04)
+          .combined(with: .offset(x: 20))
+          .combined(with: .opacity),
+        removal: .scale(scale: 0.92)
+          .combined(with: .offset(x: -16))
+          .combined(with: .opacity)
+      )
+    }
+  }
+
+  private var metadataTransition: AnyTransition {
+    guard !reduceMotion else { return .opacity }
+    let sign: CGFloat = switchDirection == .forward ? -1 : 1
+    return .asymmetric(
+      insertion: .opacity
+        .combined(with: .offset(x: sign * 8))
+        .combined(with: .scale(scale: 0.985, anchor: .leading)),
+      removal: .opacity
+        .combined(with: .offset(x: -sign * 8))
+        .combined(with: .scale(scale: 0.985, anchor: .leading))
+    )
   }
 
   private func performClose() {
@@ -1099,6 +1237,7 @@ private struct PlayerPage: View {
         width: 48,
         height: 48
       ) {
+        switchDirection = .backward
         player.previous()
       }
       .disabled(queue == nil)
@@ -1129,6 +1268,7 @@ private struct PlayerPage: View {
         width: 48,
         height: 48
       ) {
+        switchDirection = .forward
         player.next()
       }
       .disabled(queue == nil)
@@ -1172,21 +1312,23 @@ private struct ArtworkBlurredGradientBackdrop: View {
   @Environment(LibraryStore.self) private var library
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var backdropImage: NSImage?
+  @State private var activeKey: String?
   @State private var palette: PlayerExtractedPalette
-  @State private var didSeedInitialTrack = false
   @State private var allowTrackPaletteCrossfade = false
 
   init(
     initialArtwork: NSImage? = nil,
+    initialArtworkKey: String? = nil,
     initialPalette: PlayerExtractedPalette = .fallback,
     onPaletteExtracted: ((Color, Color) -> Void)? = nil
   ) {
     self.onPaletteExtracted = onPaletteExtracted
     _palette = State(initialValue: initialPalette)
+    _activeKey = State(initialValue: initialArtworkKey)
     if let initialArtwork {
       _backdropImage = State(
         initialValue: PlayerPaletteCache.blurredBackdropImage(
-          forKey: nil, artwork: initialArtwork, radius: 28))
+          forKey: initialArtworkKey, artwork: initialArtwork, radius: 28))
     } else {
       _backdropImage = State(initialValue: nil)
     }
@@ -1204,10 +1346,6 @@ private struct ArtworkBlurredGradientBackdrop: View {
         startPoint: .topLeading,
         endPoint: .bottomTrailing
       )
-      .animation(
-        (!reduceMotion && allowTrackPaletteCrossfade) ? .easeInOut(duration: 0.25) : nil,
-        value: palette
-      )
 
       if let backdropImage {
         Color.clear
@@ -1220,21 +1358,9 @@ private struct ArtworkBlurredGradientBackdrop: View {
               .opacity(0.58)
           }
           .clipped()
+          .id(activeKey ?? "none")
+          .transition(.opacity)
       }
-
-      RadialGradient(
-        colors: [
-          palette.accent.opacity(0.32),
-          Color.clear,
-        ],
-        center: .topTrailing,
-        startRadius: 20,
-        endRadius: 640
-      )
-      .animation(
-        (!reduceMotion && allowTrackPaletteCrossfade) ? .easeInOut(duration: 0.25) : nil,
-        value: palette
-      )
 
       LinearGradient(
         colors: [
@@ -1245,6 +1371,14 @@ private struct ArtworkBlurredGradientBackdrop: View {
         endPoint: .bottom
       )
     }
+    .animation(
+      (!reduceMotion && allowTrackPaletteCrossfade) ? .easeInOut(duration: 0.35) : nil,
+      value: palette
+    )
+    .animation(
+      (!reduceMotion && allowTrackPaletteCrossfade) ? .easeInOut(duration: 0.35) : nil,
+      value: activeKey
+    )
     .background(Color(red: 0.10, green: 0.08, blue: 0.14))
     .ignoresSafeArea()
     .clipped()
@@ -1254,7 +1388,6 @@ private struct ArtworkBlurredGradientBackdrop: View {
       await applyArtworkAsync(for: key)
     }
     .onAppear {
-      didSeedInitialTrack = true
       DispatchQueue.main.async {
         allowTrackPaletteCrossfade = true
       }
@@ -1262,8 +1395,9 @@ private struct ArtworkBlurredGradientBackdrop: View {
   }
 
   private func applyArtworkAsync(for key: String?) async {
-    guard let key, let loaded = library.artwork.image(forKey: key) else {
+    guard let key else {
       backdropImage = nil
+      activeKey = nil
       palette = .fallback
       onPaletteExtracted?(
         PlayerExtractedPalette.fallback.titleTint,
@@ -1272,7 +1406,11 @@ private struct ArtworkBlurredGradientBackdrop: View {
       return
     }
 
-    let result = await Task.detached(priority: .userInitiated) {
+    let artworkStore = library.artwork
+    let result = await Task.detached(priority: .userInitiated) { () -> (PlayerExtractedPalette, NSImage?) in
+      guard let loaded = await MainActor.run(body: { artworkStore.image(forKey: key) }) else {
+        return (.fallback, nil)
+      }
       let extracted = PlayerPaletteCache.palette(forKey: key, artwork: loaded)
       let image = PlayerPaletteCache.blurredBackdropImage(forKey: key, artwork: loaded, radius: 28)
       return (extracted, image)
@@ -1281,6 +1419,125 @@ private struct ArtworkBlurredGradientBackdrop: View {
     guard !Task.isCancelled else { return }
     palette = result.0
     backdropImage = result.1
+    activeKey = key
     onPaletteExtracted?(result.0.titleTint, result.0.subtitleTint)
+  }
+}
+
+private extension PlayerPage {
+  var volumeButton: some View {
+    let effectiveVolume = Double(player.isMuted ? 0 : min(max(player.volume, 0), 1))
+    let iconName: String = {
+      if player.isMuted || effectiveVolume <= 0.001 { return "speaker.slash.fill" }
+      if effectiveVolume < 0.34 { return "speaker.wave.1.fill" }
+      if effectiveVolume < 0.67 { return "speaker.wave.2.fill" }
+      return "speaker.wave.3.fill"
+    }()
+
+    return Button {
+      withAnimation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)) {
+        isVolumeExpanded = true
+      }
+    } label: {
+      Image(systemName: iconName)
+        .font(.title2)
+        .foregroundStyle(titleColor.opacity(0.88))
+        .frame(width: 36, height: 36)
+        .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .help(L10n.tr("Volume"))
+    .accessibilityLabel(L10n.tr("Volume"))
+  }
+}
+
+private struct FullPlayerVolumePill: View {
+  let volume: Float
+  let isMuted: Bool
+  let tintColor: Color
+  let onToggleMute: () -> Void
+  let onChangeVolume: (Double) -> Void
+  let onDismiss: () -> Void
+
+  @State private var isHovered = false
+  @State private var isDragging = false
+  @State private var dragFraction: Double = 0
+  @State private var dismissTask: Task<Void, Never>?
+
+  private var effectiveVolume: Double {
+    isDragging ? min(max(dragFraction, 0), 1) : Double(isMuted ? 0 : min(max(volume, 0), 1))
+  }
+
+  private var speakerIcon: String {
+    if isMuted || effectiveVolume <= 0.001 { return "speaker.slash.fill" }
+    if effectiveVolume < 0.34 { return "speaker.wave.1.fill" }
+    if effectiveVolume < 0.67 { return "speaker.wave.2.fill" }
+    return "speaker.wave.3.fill"
+  }
+
+  var body: some View {
+    let shape = Capsule()
+    HStack(spacing: 6) {
+      Button(action: onToggleMute) {
+        Image(systemName: speakerIcon)
+          .font(.system(size: 17, weight: .medium))
+          .foregroundStyle(tintColor)
+          .frame(width: 28, height: 28)
+          .contentShape(Circle())
+      }
+      .buttonStyle(.plain)
+      .help(isMuted ? L10n.tr("Unmute") : L10n.tr("Mute"))
+
+      GeometryReader { geo in
+        let width = max(geo.size.width, 1)
+        let trackHeight: CGFloat = isDragging ? 6 : 4
+        ZStack(alignment: .leading) {
+          Capsule().fill(tintColor.opacity(0.22)).frame(height: trackHeight)
+          Capsule().fill(tintColor.opacity(0.92)).frame(
+            width: width * effectiveVolume, height: trackHeight)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .contentShape(Rectangle())
+        .gesture(
+          DragGesture(minimumDistance: 0)
+            .onChanged { g in
+              dismissTask?.cancel()
+              isDragging = true
+              let f = min(max(g.location.x / width, 0), 1)
+              dragFraction = f
+              onChangeVolume(f)
+            }
+            .onEnded { g in
+              let f = min(max(g.location.x / width, 0), 1)
+              dragFraction = f
+              onChangeVolume(f)
+              isDragging = false
+              if !isHovered { scheduleDismiss() }
+            }
+        )
+      }
+      .frame(width: 68, height: 24)
+    }
+    .padding(.leading, 6)
+    .padding(.trailing, 10)
+    .frame(height: 36)
+    .background(shape.fill(.ultraThinMaterial).opacity(0.45))
+    .background(shape.fill(Color.white.opacity(0.12)))
+    .overlay(shape.strokeBorder(tintColor.opacity(0.18), lineWidth: 0.6))
+    .onHover { hovering in
+      isHovered = hovering
+      if hovering { dismissTask?.cancel() } else if !isDragging { scheduleDismiss() }
+    }
+    .onAppear { scheduleDismiss(delay: 1.4) }
+    .onDisappear { dismissTask?.cancel() }
+  }
+
+  private func scheduleDismiss(delay: TimeInterval = 0.45) {
+    dismissTask?.cancel()
+    dismissTask = Task {
+      try? await Task.sleep(for: .seconds(delay))
+      guard !Task.isCancelled, !isHovered, !isDragging else { return }
+      await MainActor.run { onDismiss() }
+    }
   }
 }
