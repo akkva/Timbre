@@ -667,7 +667,7 @@ private struct QueueTrackRowContainer: View {
       .background {
         if highlightColor != .clear {
           if isFullPlayerInspector {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
               .fill(highlightColor)
           } else {
             highlightColor

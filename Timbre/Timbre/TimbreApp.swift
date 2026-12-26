@@ -140,6 +140,8 @@ struct MainWindowAccessor: NSViewRepresentable {
 }
 
 private struct MiniPlayerWindowConfigurator: NSViewRepresentable {
+  let model: AppModel
+
   func makeNSView(context: Context) -> NSView {
     let view = NSView()
     DispatchQueue.main.async {
@@ -157,6 +159,7 @@ private struct MiniPlayerWindowConfigurator: NSViewRepresentable {
   private func configure(window: NSWindow?) {
     guard let window else { return }
     window.identifier = NSUserInterfaceItemIdentifier("mini-player")
+    window.setFrameAutosaveName("TimbreMiniPlayerWindow")
     let pinned = UserDefaults.standard.bool(forKey: "miniPlayerAlwaysOnTop")
     window.level = pinned ? .floating : .normal
     window.isOpaque = false
@@ -171,6 +174,8 @@ private struct MiniPlayerWindowConfigurator: NSViewRepresentable {
       contentView.wantsLayer = true
       contentView.layer?.backgroundColor = NSColor.clear.cgColor
     }
+    model.restoreMiniPlayerFrameIfNeeded(for: window)
+    model.refreshMiniPlayerVisibility()
   }
 }
 
@@ -189,14 +194,21 @@ final class AppModel {
   let equalizerWindow = EqualizerWindowController()
   let desktopLyricsWindow = DesktopLyricsWindowController()
   var didRunInitialLoad = false
+  var isMiniPlayerVisible = false
 
   private static let miniPlayerPinnedKey = "miniPlayerAlwaysOnTop"
+  private static let miniPlayerFrameKey = "miniPlayerWindowFrame"
+  private var didRestoreMiniPlayerFrameInSession = false
+  private var saveFrameTask: Task<Void, Never>?
+
   var isMiniPlayerPinned: Bool = UserDefaults.standard.bool(forKey: miniPlayerPinnedKey) {
     didSet {
       UserDefaults.standard.set(isMiniPlayerPinned, forKey: Self.miniPlayerPinnedKey)
       applyMiniPlayerWindowLevel()
     }
   }
+
+  private var windowObservers: [NSObjectProtocol] = []
 
   func toggleMiniPlayerPinned() {
     isMiniPlayerPinned.toggle()
@@ -207,6 +219,152 @@ final class AppModel {
     for window in NSApp.windows where window.identifier?.rawValue == "mini-player" {
       if window.level != targetLevel {
         window.level = targetLevel
+      }
+    }
+  }
+
+  func miniPlayerWindows() -> [NSWindow] {
+    NSApp.windows.filter { $0.identifier?.rawValue == "mini-player" }
+  }
+
+  func miniPlayerWindow() -> NSWindow? {
+    let windows = miniPlayerWindows()
+    return windows.first(where: { $0.isVisible || $0.isKeyWindow }) ?? windows.first
+  }
+
+  func mainAppWindow() -> NSWindow? {
+    NSApp.windows.first {
+      let id = $0.identifier?.rawValue
+      return id != "mini-player" && id != "equalizer" && id != "desktop-lyrics"
+    }
+  }
+
+  func refreshMiniPlayerVisibility() {
+    let visible = miniPlayerWindows().contains { $0.isVisible || $0.isMiniaturized }
+    if isMiniPlayerVisible != visible {
+      isMiniPlayerVisible = visible
+    }
+  }
+
+  func saveMiniPlayerFrame(for window: NSWindow? = nil) {
+    guard let window = window ?? miniPlayerWindow() else { return }
+    let rect = window.frame
+    guard rect.width >= 120, rect.height >= 80 else { return }
+    let payload: [String: Double] = [
+      "x": rect.origin.x,
+      "y": rect.origin.y,
+      "width": rect.size.width,
+      "height": rect.size.height
+    ]
+    UserDefaults.standard.set(payload, forKey: Self.miniPlayerFrameKey)
+  }
+
+  func scheduleSaveMiniPlayerFrame(for window: NSWindow?) {
+    saveFrameTask?.cancel()
+    saveFrameTask = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(180))
+      guard !Task.isCancelled else { return }
+      self.saveMiniPlayerFrame(for: window)
+    }
+  }
+
+  func restoreMiniPlayerFrameIfNeeded(for window: NSWindow) {
+    guard !didRestoreMiniPlayerFrameInSession else { return }
+    guard let dict = UserDefaults.standard.dictionary(forKey: Self.miniPlayerFrameKey),
+      let x = dict["x"] as? Double,
+      let y = dict["y"] as? Double,
+      let width = dict["width"] as? Double,
+      let height = dict["height"] as? Double,
+      width >= 120, height >= 80
+    else { return }
+
+    var target = NSRect(x: x, y: y, width: width, height: height)
+    let visibleScreens = NSScreen.screens.map(\.visibleFrame)
+    if !visibleScreens.isEmpty {
+      let intersectsAnyScreen = visibleScreens.contains { $0.intersects(target) }
+      if !intersectsAnyScreen, let primary = NSScreen.main?.visibleFrame ?? visibleScreens.first {
+        target.origin.x = min(max(target.origin.x, primary.minX), primary.maxX - target.width)
+        target.origin.y = min(max(target.origin.y, primary.minY), primary.maxY - target.height)
+      }
+    }
+
+    didRestoreMiniPlayerFrameInSession = true
+    window.setFrame(target, display: true, animate: false)
+  }
+
+  private var isTogglingMiniPlayer = false
+
+  func toggleMiniPlayer(openWindow: OpenWindowAction, hideMainWindowWhenOpening: Bool = true) {
+    guard !isTogglingMiniPlayer else { return }
+    isTogglingMiniPlayer = true
+    defer {
+      Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(120))
+        self.isTogglingMiniPlayer = false
+      }
+    }
+
+    let existingMiniWindows = miniPlayerWindows()
+    let hasOpenMiniPlayer = isMiniPlayerVisible || existingMiniWindows.contains { $0.isVisible || $0.isMiniaturized }
+
+    if hasOpenMiniPlayer {
+      if let primary = existingMiniWindows.first {
+        saveMiniPlayerFrame(for: primary)
+      }
+      for win in existingMiniWindows {
+        win.orderOut(nil)
+        win.close()
+      }
+      isMiniPlayerVisible = false
+      if let mainWindow = mainAppWindow(), !mainWindow.isVisible {
+        mainWindow.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+      }
+      return
+    }
+
+    openWindow(id: "mini-player")
+    isMiniPlayerVisible = true
+    if hideMainWindowWhenOpening {
+      mainAppWindow()?.orderOut(nil)
+    }
+
+    Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(80))
+      if let window = self.miniPlayerWindow() {
+        self.restoreMiniPlayerFrameIfNeeded(for: window)
+      }
+      self.applyMiniPlayerWindowLevel()
+      self.refreshMiniPlayerVisibility()
+    }
+  }
+
+  func startObservingWindows() {
+    guard windowObservers.isEmpty else { return }
+    let center = NotificationCenter.default
+    let names: [Notification.Name] = [
+      NSWindow.didBecomeKeyNotification,
+      NSWindow.didResignKeyNotification,
+      NSWindow.willCloseNotification,
+      NSWindow.didMiniaturizeNotification,
+      NSWindow.didDeminiaturizeNotification,
+      NSWindow.didMoveNotification,
+      NSWindow.didResizeNotification
+    ]
+    windowObservers = names.map { name in
+      center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
+        let win = notification.object as? NSWindow
+        Task { @MainActor in
+          guard let self else { return }
+          if win?.identifier?.rawValue == "mini-player" {
+            if name == NSWindow.willCloseNotification {
+              self.saveMiniPlayerFrame(for: win)
+            } else if name == NSWindow.didMoveNotification || name == NSWindow.didResizeNotification {
+              self.scheduleSaveMiniPlayerFrame(for: win)
+            }
+          }
+          self.refreshMiniPlayerVisibility()
+        }
       }
     }
   }
@@ -250,6 +408,7 @@ extension EnvironmentValues {
     directory: Persistence.supportDirectory.appendingPathComponent("Lyrics"))
   @Entry var desktopLyricsController: DesktopLyricsWindowController? = nil
   @Entry var desktopLyricsToggleHandler: ((Bool) -> Void)? = nil
+  @Entry var miniPlayerToggleHandler: (() -> Void)? = nil
 }
 
 @main
@@ -273,6 +432,7 @@ struct TimbreMacApp: App {
             appDelegate.attach(to: window)
           }
         }
+        .environment(model)
         .environment(model.library)
         .environment(model.queues)
         .environment(model.player)
@@ -292,6 +452,9 @@ struct TimbreMacApp: App {
             }
           }
         )
+        .environment(\.miniPlayerToggleHandler) {
+          model.toggleMiniPlayer(openWindow: openWindow)
+        }
         .environment(\.appNavigation, model.navigation)
         .environment(\.languageManager, model.language)
         .environment(\.locale, model.language.effectiveLocale)
@@ -300,6 +463,8 @@ struct TimbreMacApp: App {
         .applyTheme(model.theme)
         .task {
           installSpacebarMonitorIfNeeded()
+          model.startObservingWindows()
+          model.refreshMiniPlayerVisibility()
           guard !model.didRunInitialLoad else { return }
           model.didRunInitialLoad = true
           model.isMiniPlayerPinned = miniPlayerAlwaysOnTop
@@ -324,11 +489,13 @@ struct TimbreMacApp: App {
     .windowResizability(.contentMinSize)
     .onChange(of: scenePhase) { _, newPhase in
       if newPhase != .active {
+        model.saveMiniPlayerFrame()
         model.player.persistPosition()
       } else {
         model.player.reconcileOnForeground()
         model.desktopLyricsWindow.refreshHoverStateIfNeeded()
       }
+      model.refreshMiniPlayerVisibility()
     }
     .onChange(of: miniPlayerAlwaysOnTop) { _, newValue in
       if model.isMiniPlayerPinned != newValue {
@@ -389,8 +556,9 @@ struct TimbreMacApp: App {
     WindowGroup(L10n.tr("Mini Player"), id: "mini-player") {
       CompactMiniWindowView()
         .background {
-          MiniPlayerWindowConfigurator()
+          MiniPlayerWindowConfigurator(model: model)
         }
+        .environment(model)
         .environment(model.library)
         .environment(model.queues)
         .environment(model.player)
@@ -410,6 +578,9 @@ struct TimbreMacApp: App {
             }
           }
         )
+        .environment(\.miniPlayerToggleHandler) {
+          model.toggleMiniPlayer(openWindow: openWindow)
+        }
         .environment(\.appNavigation, model.navigation)
         .environment(\.languageManager, model.language)
         .environment(\.locale, model.language.effectiveLocale)
@@ -455,7 +626,7 @@ struct TimbreMacApp: App {
   private func windowMenuCommands() -> some Commands {
     CommandGroup(before: .windowList) {
       Button {
-        openWindow(id: "mini-player")
+        model.toggleMiniPlayer(openWindow: openWindow)
       } label: {
         menuItemLabel(L10n.tr("Mini Player"), systemImage: "pip.enter")
       }

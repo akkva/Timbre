@@ -11,11 +11,15 @@ struct PlayerBar: View {
 
   @Binding var sidePanel: SidePanel?
   let onOpen: () -> Void
+  var onOpenMiniPlayer: (() -> Void)? = nil
+  @Environment(AppModel.self) private var appModel
   @Environment(PlayerController.self) private var player
   @Environment(QueueStore.self) private var queues
   @Environment(LibraryStore.self) private var library
   @Environment(\.themeManager) private var themeManager
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @Environment(\.openWindow) private var openWindow
+  @Environment(\.miniPlayerToggleHandler) private var miniPlayerToggleHandler
   @State private var containerWidth: CGFloat = 0
   @State private var trackColumnWidth: CGFloat = 0
   @State private var isArtworkHovered = false
@@ -23,6 +27,9 @@ struct PlayerBar: View {
   @State private var isMoreHovered = false
   @State private var isMoreMenuOpen = false
   @State private var isVolumeExpanded = false
+  @State private var isPanelToggleHovered = false
+  @State private var didLongPressClosePanel = false
+  @State private var lastSidePanel: SidePanel = .lyrics
 
   private static let sidebarMatchingIconFont: Font = .system(size: 16, weight: .regular)
   private static let transportSideIconFont: Font = .system(size: 12, weight: .medium)
@@ -168,52 +175,16 @@ struct PlayerBar: View {
       HStack(spacing: 2) {
         Group {
           if let track {
-            Menu {
-              TrackMenuItems(ids: [track.id], favouriteID: track.id)
-            } label: {
-              let isHighlighted = isMoreMenuOpen
-              Image(systemName: "ellipsis")
-                .font(Self.sidebarMatchingIconFont)
-                .foregroundStyle(
-                  isHighlighted ? themeManager.prominentAccentForegroundColor : .primary
-                )
-                .frame(width: 30, height: 30)
-                .background {
-                  if isHighlighted {
-                    Circle().fill(themeManager.accentColor)
-                  } else if isMoreHovered {
-                    Circle().fill(Color.primary.opacity(0.10))
-                  }
-                }
-                .contentShape(Circle())
-            }
-            .menuIndicator(.hidden)
-            .buttonStyle(.borderless)
-            .onHover { isMoreHovered = $0 }
-            .simultaneousGesture(
-              DragGesture(minimumDistance: 0)
-                .onChanged { _ in
-                  isMoreMenuOpen = true
-                }
+            MoreMenuButton(
+              trackID: track.id,
+              font: Self.sidebarMatchingIconFont,
+              size: isCompactDetail ? 28 : 30,
+              reduceMotion: reduceMotion
             )
-            .onChange(of: player.currentTrack?.id) { _, _ in
-              isMoreMenuOpen = false
-            }
-            .onDisappear {
-              isMoreMenuOpen = false
-            }
-            .animation(
-              TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: isMoreHovered
-            )
-            .animation(
-              TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: isMoreMenuOpen
-            )
-            .help(L10n.tr("Song options"))
-            .accessibilityLabel(L10n.tr("Song options"))
           }
 
-          panelToggle(L10n.tr("Lyrics"), "quote.bubble", .lyrics)
-          panelToggle(L10n.tr("Queue"), "list.bullet", .queue)
+          lyricsAndQueueToggle
+          miniPlayerButton
         }
         .opacity(isVolumeExpanded ? 0 : 1)
         .allowsHitTesting(!isVolumeExpanded)
@@ -259,6 +230,11 @@ struct PlayerBar: View {
     .onChange(of: canShowVolume) { _, allowed in
       if !allowed && isVolumeExpanded {
         isVolumeExpanded = false
+      }
+    }
+    .onChange(of: sidePanel) { _, newValue in
+      if let newValue {
+        lastSidePanel = newValue
       }
     }
     .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 0)
@@ -440,31 +416,95 @@ struct PlayerBar: View {
     .frame(height: 38)
   }
 
-  private func panelToggle(_ title: String, _ icon: String, _ panel: SidePanel) -> some View {
-    let isOn = sidePanel == panel
+  private var lyricsAndQueueToggle: some View {
+    let activePanel = sidePanel ?? lastSidePanel
+    let isPanelOpen = sidePanel != nil
+    let iconName: String = {
+      if activePanel == .lyrics {
+        return isPanelOpen ? "quote.bubble.fill" : "quote.bubble"
+      }
+      return "list.bullet"
+    }()
+    let helpText: String = {
+      if !isPanelOpen {
+        return L10n.tr("Lyrics & Queue")
+      }
+      let nextTitle = activePanel == .lyrics ? L10n.tr("Queue") : L10n.tr("Lyrics")
+      return "\(L10n.tr("Switch to %@", nextTitle)) · \(L10n.tr("Long press to close"))"
+    }()
+    let size: CGFloat = isCompactDetail ? 28 : 30
+
+    return Button {
+      if didLongPressClosePanel {
+        didLongPressClosePanel = false
+        return
+      }
+      let targetPanel: SidePanel
+      if let current = sidePanel {
+        targetPanel = current == .lyrics ? .queue : .lyrics
+      } else {
+        targetPanel = lastSidePanel
+      }
+      setSidePanel(targetPanel)
+    } label: {
+      Image(systemName: iconName)
+        .font(Self.sidebarMatchingIconFont)
+        .foregroundStyle(isPanelOpen ? themeManager.accentColor : .primary)
+        .frame(width: size, height: size)
+        .contentShape(Circle())
+    }
+    .buttonStyle(
+      DockIconButtonStyle(
+        isHovered: isPanelToggleHovered,
+        reduceMotion: reduceMotion
+      )
+    )
+    .simultaneousGesture(
+      LongPressGesture(minimumDuration: 0.45)
+        .onEnded { _ in
+          guard sidePanel != nil else { return }
+          didLongPressClosePanel = true
+          setSidePanel(nil)
+        }
+    )
+    .onHover { isPanelToggleHovered = $0 }
+    .contentTransition(.symbolEffect(.replace))
+    .animation(TimbreMotion.symbolToggle(reduceMotion: reduceMotion), value: sidePanel)
+    .accessibilityAddTraits(isPanelOpen ? .isSelected : [])
+    .help(helpText)
+  }
+
+  private func setSidePanel(_ target: SidePanel?) {
+    if reduceMotion {
+      var transaction = Transaction()
+      transaction.disablesAnimations = true
+      withTransaction(transaction) {
+        sidePanel = target
+      }
+    } else {
+      sidePanel = target
+    }
+  }
+
+  private var miniPlayerButton: some View {
+    let isMiniPlayerOpen = appModel.isMiniPlayerVisible
     return DockIconButton(
-      title: title,
-      systemImage: icon,
+      title: L10n.tr("Mini Player"),
+      systemImage: isMiniPlayerOpen ? "pip.exit" : "pip.enter",
       font: Self.sidebarMatchingIconFont,
-      foreground: isOn ? themeManager.accentColor : .primary,
-      isSelected: isOn,
+      foreground: isMiniPlayerOpen ? themeManager.accentColor : .primary,
+      isSelected: isMiniPlayerOpen,
       width: isCompactDetail ? 28 : 30,
       height: isCompactDetail ? 28 : 30
     ) {
-      let nextPanel: SidePanel? = isOn ? nil : panel
-      if reduceMotion {
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-          sidePanel = nextPanel
-        }
+      if let miniPlayerToggleHandler {
+        miniPlayerToggleHandler()
+      } else if let onOpenMiniPlayer {
+        onOpenMiniPlayer()
       } else {
-        sidePanel = nextPanel
+        openWindow(id: "mini-player")
       }
     }
-    .contentTransition(.symbolEffect(.replace))
-    .animation(TimbreMotion.symbolToggle(reduceMotion: reduceMotion), value: isOn)
-    .accessibilityAddTraits(isOn ? .isSelected : [])
   }
 }
 
@@ -848,6 +888,69 @@ private struct DockIconButtonStyle: ButtonStyle {
 
   private func backgroundColor(isPressed: Bool) -> Color {
     if isPressed {
+      return Color.primary.opacity(0.18)
+    }
+    if isHovered {
+      return Color.primary.opacity(0.09)
+    }
+    return .clear
+  }
+}
+
+private struct MoreMenuButton: View {
+  let trackID: Track.ID
+  let font: Font
+  let size: CGFloat
+  let reduceMotion: Bool
+
+  @State private var isHovered = false
+  @State private var isMenuPresented = false
+
+  var body: some View {
+    ZStack {
+      Circle()
+        .fill(backgroundColor)
+        .frame(width: size, height: size)
+
+      Menu {
+        TrackMenuItems(ids: [trackID], favouriteID: trackID)
+      } label: {
+        Image(systemName: "ellipsis")
+          .font(font)
+          .foregroundStyle(.primary)
+          .frame(width: size, height: size)
+          .contentShape(Circle())
+      }
+      .menuIndicator(.hidden)
+      .buttonStyle(.plain)
+    }
+    .scaleEffect(!reduceMotion && isMenuPresented ? 0.92 : 1.0)
+    .onHover { isHovered = $0 }
+    .simultaneousGesture(
+      TapGesture().onEnded {
+        isMenuPresented = true
+      }
+    )
+    .onChange(of: trackID) { _, _ in
+      isMenuPresented = false
+    }
+    .onDisappear {
+      isMenuPresented = false
+    }
+    .animation(
+      reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.72),
+      value: isMenuPresented
+    )
+    .animation(
+      TimbreMotion.microInteraction(reduceMotion: reduceMotion),
+      value: isHovered
+    )
+    .help(L10n.tr("Song options"))
+    .accessibilityLabel(L10n.tr("Song options"))
+  }
+
+  private var backgroundColor: Color {
+    if isMenuPresented {
       return Color.primary.opacity(0.18)
     }
     if isHovered {
