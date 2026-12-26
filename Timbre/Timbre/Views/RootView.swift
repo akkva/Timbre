@@ -441,7 +441,7 @@ struct RootView: View {
       let enterAnim: Animation =
         reduceMotion
         ? .easeOut(duration: 0.18)
-        : .spring(response: 0.34, dampingFraction: 0.88, blendDuration: 0.08)
+        : .spring(response: 0.34, dampingFraction: 0.98, blendDuration: 0.04)
       withAnimation(enterAnim) {
         isPlayerOverlayVisible = true
         isFullPlayerAnimatingIn = true
