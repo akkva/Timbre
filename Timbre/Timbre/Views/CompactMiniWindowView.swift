@@ -25,11 +25,16 @@ struct CompactMiniWindowView: View {
   @State private var isArtworkExpanded = false
   @State private var isArtworkResizing = false
   @State private var artworkExpandTask: Task<Void, Never>? = nil
+  @State private var artworkSwitchDirection: MiniTrackSwitchDirection = .forward
+  @State private var artworkDragOffset: CGFloat = 0
+  @State private var lastObservedTrackID: String? = nil
+  @State private var lastObservedQueueIndex: Int? = nil
   @State private var isVolumePopoverExpanded = false
-  @State private var isVolumeHovered = false
   @State private var volumeDismissTask: Task<Void, Never>? = nil
   @State private var expandedPanel: SidePanel? = nil
   @State private var lastSidePanel: SidePanel = .queue
+  @State private var hasSwitchedPanelInCurrentSession = false
+  @State private var isPanelMenuHovered = false
   @State private var fallbackNewPlaylist = NewPlaylistPrompt()
   @State private var fallbackSongInfo = SongInfoPrompt()
 
@@ -50,7 +55,7 @@ struct CompactMiniWindowView: View {
   private static let defaultWidth: CGFloat = 310
   private static let minResizableWidth: CGFloat = 290
   private static let maxResizableWidth: CGFloat = 620
-  private static let collapsedHeight: CGFloat = 152
+  private static let collapsedHeight: CGFloat = 160
   private static let expandedArtworkHeight: CGFloat = 468
   private static let expandedHeight: CGFloat = 536
   private static let minExpandedHeight: CGFloat = 320
@@ -143,13 +148,40 @@ struct CompactMiniWindowView: View {
     return min(max(cur / total, 0), 1)
   }
 
-  private var expandedPanelScaleTransition: AnyTransition {
-    if reduceMotion {
-      return .opacity
+  private var artworkSwitchTransition: AnyTransition {
+    guard !reduceMotion else { return .opacity }
+    switch artworkSwitchDirection {
+    case .forward:
+      return .asymmetric(
+        insertion: .scale(scale: 1.04)
+          .combined(with: .offset(x: -20))
+          .combined(with: .opacity),
+        removal: .scale(scale: 0.92)
+          .combined(with: .offset(x: 16))
+          .combined(with: .opacity)
+      )
+    case .backward:
+      return .asymmetric(
+        insertion: .scale(scale: 1.04)
+          .combined(with: .offset(x: 20))
+          .combined(with: .opacity),
+        removal: .scale(scale: 0.92)
+          .combined(with: .offset(x: -16))
+          .combined(with: .opacity)
+      )
     }
+  }
+
+  private var expandedMetadataTransition: AnyTransition {
+    guard !reduceMotion else { return .opacity }
+    let sign: CGFloat = artworkSwitchDirection == .forward ? -1 : 1
     return .asymmetric(
-      insertion: .scale(scale: 0.88, anchor: .topLeading).combined(with: .opacity),
-      removal: .scale(scale: 0.88, anchor: .topLeading).combined(with: .opacity)
+      insertion: .opacity
+        .combined(with: .offset(x: sign * 8))
+        .combined(with: .scale(scale: 0.985, anchor: .leading)),
+      removal: .opacity
+        .combined(with: .offset(x: -sign * 8))
+        .combined(with: .scale(scale: 0.985, anchor: .leading))
     )
   }
 
@@ -166,19 +198,24 @@ struct CompactMiniWindowView: View {
     }
   }
 
-  private func subtitleText(for track: Track?) -> String {
+  private func subtitleParts(for track: Track?) -> (artist: String, album: String?) {
     guard let track else {
-      return L10n.tr("Pick a song from your library")
+      return (L10n.tr("Pick a song from your library"), nil)
     }
     let artist = L10n.displayArtist(track.artist)
     let mirror = Mirror(reflecting: track)
-    if let album = mirror.children.first(where: { $0.label == "album" || $0.label == "albumTitle" }
-    )?.value as? String,
-      !album.isEmpty
-    {
-      return "\(artist) — \(album)"
+    let album = mirror.children.first(where: { $0.label == "album" || $0.label == "albumTitle" })?
+      .value as? String
+    let trimmedAlbum = album?.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (artist, (trimmedAlbum?.isEmpty == false) ? trimmedAlbum : nil)
+  }
+
+  private func subtitleText(for track: Track?) -> String {
+    let parts = subtitleParts(for: track)
+    if let album = parts.album {
+      return "\(parts.artist) — \(album)"
     }
-    return artist
+    return parts.artist
   }
 
   @ViewBuilder
@@ -240,12 +277,14 @@ struct CompactMiniWindowView: View {
     artworkExpandTask?.cancel()
     isArtworkResizing = true
     isArtworkHovered = false
+    artworkDragOffset = 0
 
     let nextExpanded = !isArtworkExpanded
     let targetWindowHeight = nextExpanded ? Self.expandedArtworkHeight : Self.collapsedHeight
     if reduceMotion {
       isArtworkExpanded = nextExpanded
       expandedPanel = nil
+      hasSwitchedPanelInCurrentSession = false
       drawerHeight = 0
       windowHeight = nil
       windowAnchorController.animateWindowHeight(
@@ -268,6 +307,7 @@ struct CompactMiniWindowView: View {
       withAnimation(Self.drawerOpenSpring) {
         isArtworkExpanded = nextExpanded
         expandedPanel = nil
+        hasSwitchedPanelInCurrentSession = false
         drawerHeight = 0
         windowHeight = nil
       }
@@ -288,6 +328,12 @@ struct CompactMiniWindowView: View {
     let currentPanel = expandedPanel
     let isClosing = (currentPanel == target)
     let nextPanel: SidePanel? = isClosing ? nil : target
+
+    if isClosing || nextPanel == nil {
+      hasSwitchedPanelInCurrentSession = false
+    } else if currentPanel != nil && currentPanel != target {
+      hasSwitchedPanelInCurrentSession = true
+    }
 
     if let nextPanel {
       lastSidePanel = nextPanel
@@ -504,10 +550,51 @@ struct CompactMiniWindowView: View {
       )
     }
     .overlay(alignment: .topTrailing) {
-      topTrailingHoverControls
-        .zIndex(20)
+      Button {
+        dismiss()
+      } label: {
+        Image(systemName: "xmark")
+          .font(.system(size: 8, weight: .bold))
+          .foregroundStyle(.primary.opacity(isCloseHovered ? 0.95 : 0.65))
+          .frame(width: 16, height: 16)
+          .scaleEffect(isCloseHovered ? 1.06 : 1.0)
+          .contentShape(Circle())
+      }
+      .buttonStyle(
+        CompactDockIconButtonStyle(
+          isHovered: isCloseHovered,
+          reduceMotion: reduceMotion
+        )
+      )
+      .onHover { isCloseHovered = $0 }
+      .padding(.top, 6)
+      .padding(.trailing, 10)
+      .opacity(isWindowHovered ? 1 : 0)
+      .allowsHitTesting(isWindowHovered)
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: isWindowHovered)
+      .help(L10n.tr("Close"))
+      .accessibilityLabel(L10n.tr("Close"))
+      .zIndex(40)
     }
     .onHover { isWindowHovered = $0 }
+    .onAppear {
+      lastObservedTrackID = track?.id
+      lastObservedQueueIndex = queues.active?.currentIndex
+    }
+    .onChange(of: track?.id) { oldID, newID in
+      let currentIndex = queues.active?.currentIndex
+      if oldID != nil, newID != nil, oldID != newID {
+        if let prevIdx = lastObservedQueueIndex, let curIdx = currentIndex, prevIdx != curIdx {
+          artworkSwitchDirection = curIdx < prevIdx ? .backward : .forward
+        }
+      }
+      lastObservedTrackID = newID
+      lastObservedQueueIndex = currentIndex
+      if newID == nil {
+        isArtworkHovered = false
+        artworkDragOffset = 0
+      }
+    }
     .onDisappear {
       unfreezeTask?.cancel()
       artworkExpandTask?.cancel()
@@ -538,16 +625,22 @@ struct CompactMiniWindowView: View {
     let repeatMode = queue?.repeatMode ?? .off
     let isRepeatOn = repeatMode != .off
     let hasPanel = hasExpandedArtworkPanel
+    let isExpandedArtworkOnly = isArtworkExpanded && !hasPanel
+    let useExpandedSwitchTransitions = isExpandedArtworkOnly && !isArtworkResizing && !reduceMotion
+    let artworkPauseScale: CGFloat = (isExpandedArtworkOnly && !reduceMotion)
+      ? (player.isPlaying ? 1.0 : 0.88)
+      : 1.0
 
     GeometryReader { geo in
       let collapsedArtworkSide: CGFloat = 52
       let miniArtworkSide: CGFloat = 42
       let horizontalPadding: CGFloat = 16
       let controlsAreaHeight: CGFloat = 86
-      let titleBlockHeight: CGFloat = 42
+      let titleBlockHeight: CGFloat = isArtworkExpanded ? 56 : 50
+      let collapsedHeaderShiftY: CGFloat = 6
       let topPadding: CGFloat = isArtworkExpanded
-        ? min(44, max(34, geo.size.height * 0.085))
-        : 22
+        ? min(26, max(18, geo.size.height * 0.045))
+        : (12 + collapsedHeaderShiftY)
 
       let maxSideByHeight = max(
         geo.size.height - topPadding - titleBlockHeight - controlsAreaHeight - 28,
@@ -556,7 +649,7 @@ struct CompactMiniWindowView: View {
       let maxSideByWidth = max(geo.size.width - horizontalPadding * 2, 120)
       let expandedArtworkSide = min(maxSideByWidth, maxSideByHeight)
 
-      let isCenteredArtwork = isArtworkExpanded && !hasPanel
+      let isCenteredArtwork = isExpandedArtworkOnly
 
       let targetArtworkSide: CGFloat = {
         if !isArtworkExpanded {
@@ -595,10 +688,10 @@ struct CompactMiniWindowView: View {
 
       let titleOffsetY: CGFloat = {
         if !isArtworkExpanded {
-          return 27
+          return topPadding + 5
         }
         if hasPanel {
-          return 43
+          return max(topPadding - 3, 4)
         }
         let anchoredBottomY = geo.size.height - controlsAreaHeight - titleBlockHeight - 2
         let minBelowArtworkY = artworkOffsetY + targetArtworkSide + 8
@@ -617,7 +710,7 @@ struct CompactMiniWindowView: View {
 
       ZStack(alignment: .topLeading) {
         if isArtworkExpanded {
-          let drawerTopY: CGFloat = topPadding + miniArtworkSide + 14
+          let drawerTopY: CGFloat = max(topPadding - 3, 4) + miniArtworkSide + 6
           let bottomControlsReserve: CGFloat = 84
           let drawerHeightInHeader = max(geo.size.height - drawerTopY - bottomControlsReserve, 0)
 
@@ -638,30 +731,46 @@ struct CompactMiniWindowView: View {
             .allowsHitTesting(hasPanel)
         }
 
-        VStack(alignment: .leading, spacing: 2) {
-          HStack(spacing: 4) {
-            Text(track?.title ?? L10n.tr("Not Playing"))
-              .font(isArtworkExpanded && !hasPanel ? .headline.weight(.semibold) : .subheadline.weight(.semibold))
-              .lineLimit(1)
+        ZStack(alignment: .leading) {
+          let parts = subtitleParts(for: track)
+          VStack(alignment: .leading, spacing: 1.5) {
+            HStack(spacing: 4) {
+              Text(track?.title ?? L10n.tr("Not Playing"))
+                .font(isExpandedArtworkOnly ? .headline.weight(.semibold) : .subheadline.weight(.semibold))
+                .lineLimit(1)
 
-            if let track {
-              let isFav = library.isFavourite(track.id)
-              if isFav || isTrackHovered {
-                favouriteButton(for: track, isFavourite: isFav)
+              if let track {
+                let isFav = library.isFavourite(track.id)
+                if isFav || isTrackHovered {
+                  favouriteButton(for: track, isFavourite: isFav)
+                }
               }
             }
-          }
-          .frame(height: isArtworkExpanded && !hasPanel ? 20 : 18, alignment: .leading)
+            .frame(height: isExpandedArtworkOnly ? 20 : 18, alignment: .leading)
 
-          Text(subtitleText(for: track))
-            .font(.caption)
-            .foregroundStyle(
-              hasExpandedBackdrop
-                ? Color.primary.opacity(0.78)
-                : (isArtworkExpanded ? .secondary : .primary)
-            )
-            .lineLimit(1)
+            Text(parts.artist)
+              .font(.caption)
+              .lineLimit(1)
+
+            if let album = parts.album {
+              Text(album)
+                .font(.caption2)
+                .foregroundStyle(
+                  hasExpandedBackdrop
+                    ? Color.primary.opacity(0.62)
+                    : .secondary
+                )
+                .lineLimit(1)
+            }
+          }
+          .id(track?.id ?? "none")
+          .transition(useExpandedSwitchTransitions ? expandedMetadataTransition : .opacity)
         }
+        .animation(
+          useExpandedSwitchTransitions
+            ? .spring(response: 0.34, dampingFraction: 0.88) : nil,
+          value: track?.id
+        )
         .frame(width: titleBlockWidth, alignment: .leading)
         .onHover { isTrackHovered = $0 }
         .offset(x: titleOffsetX, y: titleOffsetY)
@@ -676,20 +785,44 @@ struct CompactMiniWindowView: View {
           }
         } label: {
           ZStack(alignment: .bottomTrailing) {
-            ArtworkView(
-              artworkKey: track?.artworkKey,
-              size: expandedArtworkSide,
-              cornerRadius: visualRadius
-            )
+            ZStack {
+              if let track {
+                ArtworkView(
+                  artworkKey: track.artworkKey,
+                  size: expandedArtworkSide,
+                  cornerRadius: visualRadius
+                )
+                .id(track.id)
+                .transition(useExpandedSwitchTransitions ? artworkSwitchTransition : .opacity)
+              } else {
+                ArtworkView(
+                  artworkKey: nil,
+                  size: expandedArtworkSide,
+                  cornerRadius: visualRadius
+                )
+              }
+            }
             .frame(width: expandedArtworkSide, height: expandedArtworkSide)
             .clipShape(RoundedRectangle(cornerRadius: visualRadius, style: .continuous))
+            .compositingGroup()
+            .scaleEffect(artworkPauseScale)
+            .animation(
+              (isArtworkResizing || reduceMotion)
+                ? nil : .spring(response: 0.42, dampingFraction: 0.78),
+              value: player.isPlaying
+            )
+            .animation(
+              useExpandedSwitchTransitions
+                ? .spring(response: 0.38, dampingFraction: 0.86) : nil,
+              value: track?.id
+            )
             .shadow(
               color: .black.opacity(hasPanel ? 0.16 : 0.22),
               radius: hasPanel ? 4 : 10,
               y: hasPanel ? 2 : 5
             )
 
-            if isArtworkExpanded && !hasPanel {
+            if isExpandedArtworkOnly {
               let showCollapseIcon = isArtworkHovered
               Image(systemName: "arrow.down.right.and.arrow.up.left")
                 .font(.system(size: 11, weight: .bold))
@@ -716,6 +849,37 @@ struct CompactMiniWindowView: View {
           }
           .scaleEffect(artworkScale, anchor: .topLeading)
           .frame(width: targetArtworkSide, height: targetArtworkSide, alignment: .topLeading)
+          .offset(x: isExpandedArtworkOnly && !reduceMotion ? artworkDragOffset : 0)
+          .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+              .onChanged { value in
+                guard isExpandedArtworkOnly, track != nil else { return }
+                guard abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
+                  return
+                }
+                artworkDragOffset = reduceMotion ? 0 : value.translation.width * 0.35
+              }
+              .onEnded { value in
+                guard isExpandedArtworkOnly, track != nil else {
+                  artworkDragOffset = 0
+                  return
+                }
+                if abs(value.translation.width) > abs(value.translation.height) {
+                  if value.translation.width > 60 || value.predictedEndTranslation.width > 100 {
+                    artworkSwitchDirection = .forward
+                    player.next()
+                  } else if value.translation.width < -60
+                    || value.predictedEndTranslation.width < -100
+                  {
+                    artworkSwitchDirection = .backward
+                    player.previous()
+                  }
+                }
+                withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
+                  artworkDragOffset = 0
+                }
+              }
+          )
         }
         .buttonStyle(.plain)
         .disabled(track == nil)
@@ -727,11 +891,6 @@ struct CompactMiniWindowView: View {
           }
           withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
             isArtworkHovered = hovering
-          }
-        }
-        .onChange(of: track?.id) { _, newID in
-          if newID == nil {
-            isArtworkHovered = false
           }
         }
         .help(
@@ -746,7 +905,7 @@ struct CompactMiniWindowView: View {
         )
         .contextMenu {
           if let track {
-            TrackMenuItems(ids: [track.id], favouriteID: track.id)
+            CompactArtworkContextMenuItems(track: track)
           }
         }
 
@@ -843,11 +1002,7 @@ struct CompactMiniWindowView: View {
     isRepeatOn: Bool
   ) -> some View {
     HStack(spacing: 4) {
-      panelToggleButton(
-        panel: .lyrics,
-        systemImage: "quote.bubble",
-        label: L10n.tr("Lyrics")
-      )
+      panelMenuButton
 
       Spacer(minLength: 2)
 
@@ -873,6 +1028,7 @@ struct CompactMiniWindowView: View {
           width: 28,
           height: 28
         ) {
+          artworkSwitchDirection = .backward
           player.previous()
         }
         .disabled(track == nil || !hasQueue)
@@ -899,6 +1055,7 @@ struct CompactMiniWindowView: View {
           width: 28,
           height: 28
         ) {
+          artworkSwitchDirection = .forward
           player.next()
         }
         .disabled(track == nil || !hasQueue)
@@ -919,12 +1076,50 @@ struct CompactMiniWindowView: View {
 
       Spacer(minLength: 2)
 
-      panelToggleButton(
-        panel: .queue,
-        systemImage: "list.bullet",
-        label: L10n.tr("Queue")
-      )
+      ZStack(alignment: .trailing) {
+        DockIconButton(
+          title: L10n.tr("Volume"),
+          systemImage: volumeIconName,
+          font: .system(size: 13, weight: .semibold),
+          foreground: Color.primary.opacity(isVolumePopoverExpanded ? 0.96 : 0.72),
+          isSelected: isVolumePopoverExpanded,
+          width: 26,
+          height: 26
+        ) {
+          withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
+            isVolumePopoverExpanded.toggle()
+          }
+        }
+        .opacity(isVolumePopoverExpanded ? 0 : 1)
+        .allowsHitTesting(!isVolumePopoverExpanded)
+
+        if isVolumePopoverExpanded {
+          MiniVolumePopoverPill(
+            volume: player.volume,
+            isMuted: player.isMuted,
+            reduceMotion: reduceMotion,
+            onToggleMute: {
+              player.toggleMute()
+            },
+            onChangeVolume: { newVal in
+              if player.isMuted && newVal > 0.001 {
+                player.toggleMute()
+              }
+              player.volume = Float(newVal)
+            },
+            onDismiss: {
+              withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
+                isVolumePopoverExpanded = false
+              }
+            }
+          )
+          .transition(.opacity)
+          .zIndex(10)
+        }
+      }
+      .frame(width: 26, height: 26, alignment: .trailing)
     }
+    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: isVolumePopoverExpanded)
   }
 
   private var drawerSwitcher: some View {
@@ -996,6 +1191,52 @@ struct CompactMiniWindowView: View {
     .accessibilityAddTraits(isActive ? .isSelected : [])
   }
 
+  private var panelMenuButton: some View {
+    let activePanel = expandedPanel ?? lastSidePanel
+    let isPanelOpen = expandedPanel != nil && (isArtworkExpanded || drawerFraction > 0.05)
+    let activeIcon = activePanel == .lyrics ? "quote.bubble" : "list.bullet"
+    let nextPanel: SidePanel = activePanel == .lyrics ? .queue : .lyrics
+    let helpText: String = {
+      if !isPanelOpen {
+        return L10n.tr("Lyrics & Queue")
+      }
+      if hasSwitchedPanelInCurrentSession {
+        return L10n.tr("Close Panel")
+      }
+      return nextPanel == .lyrics ? L10n.tr("Switch to Lyrics") : L10n.tr("Switch to Queue")
+    }()
+
+    return Button {
+      if let current = expandedPanel {
+        if hasSwitchedPanelInCurrentSession {
+          togglePanel(current)
+        } else {
+          togglePanel(nextPanel)
+        }
+      } else {
+        hasSwitchedPanelInCurrentSession = false
+        togglePanel(lastSidePanel)
+      }
+    } label: {
+      Image(systemName: activeIcon)
+        .font(.system(size: 13, weight: .semibold))
+        .symbolVariant(isPanelOpen ? .fill : .none)
+        .foregroundStyle(Color.primary.opacity(isPanelOpen ? 0.96 : 0.72))
+        .contentTransition(.symbolEffect(.replace))
+        .frame(width: 28, height: 26)
+        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+    .buttonStyle(
+      CompactDockIconButtonStyle(
+        isHovered: isPanelMenuHovered,
+        reduceMotion: reduceMotion
+      )
+    )
+    .onHover { isPanelMenuHovered = $0 }
+    .help(helpText)
+    .accessibilityLabel(L10n.tr("Lyrics & Queue"))
+  }
+
   @ViewBuilder
   private func drawerContent(for panel: SidePanel, onDone: @escaping () -> Void) -> some View {
     let base = Group {
@@ -1013,7 +1254,7 @@ struct CompactMiniWindowView: View {
           onDone: onDone
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.top, -10)
+        .padding(.top, -2)
       }
     }
     .environment(library)
@@ -1041,86 +1282,11 @@ struct CompactMiniWindowView: View {
     if effectiveVolume < 0.67 { return "speaker.wave.2.fill" }
     return "speaker.wave.3.fill"
   }
+}
 
-  private var topTrailingHoverControls: some View {
-    let isShown = isWindowHovered || isVolumePopoverExpanded
-    return HStack(alignment: .center, spacing: 6) {
-      if isVolumePopoverExpanded {
-        MiniVolumePopoverPill(
-          volume: player.volume,
-          isMuted: player.isMuted,
-          reduceMotion: reduceMotion,
-          onToggleMute: {
-            player.toggleMute()
-          },
-          onChangeVolume: { newVal in
-            if player.isMuted && newVal > 0.001 {
-              player.toggleMute()
-            }
-            player.volume = Float(newVal)
-          },
-          onDismiss: {
-            withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
-              isVolumePopoverExpanded = false
-            }
-          }
-        )
-        .frame(height: 20)
-        .transition(.opacity)
-      }
-
-      if !isVolumePopoverExpanded {
-        Button {
-          withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84)) {
-            isVolumePopoverExpanded.toggle()
-          }
-        } label: {
-          Image(systemName: volumeIconName)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.primary.opacity(isVolumeHovered ? 0.95 : 0.72))
-            .frame(width: 20, height: 20)
-            .background(
-              Circle()
-                .fill(Color.primary.opacity(isVolumeHovered ? 0.22 : 0.12))
-            )
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .frame(width: 20, height: 20)
-        .onHover { isVolumeHovered = $0 }
-        .accessibilityLabel(L10n.tr("Volume"))
-        .help(L10n.tr("Volume"))
-        .transition(.opacity)
-      }
-
-      Button {
-        dismiss()
-      } label: {
-        Image(systemName: "xmark")
-          .font(.system(size: 10, weight: .bold))
-          .foregroundStyle(.primary.opacity(isCloseHovered ? 0.95 : 0.72))
-          .frame(width: 20, height: 20)
-          .background(
-            Circle()
-              .fill(Color.primary.opacity(isCloseHovered ? 0.22 : 0.12))
-          )
-          .contentShape(Circle())
-      }
-      .buttonStyle(.plain)
-      .frame(width: 20, height: 20)
-      .onHover { isCloseHovered = $0 }
-      .accessibilityLabel(L10n.tr("Close"))
-      .help(L10n.tr("Close"))
-    }
-    .frame(height: 20, alignment: .center)
-    .padding(.top, 10)
-    .padding(.trailing, 10)
-    .opacity(isShown ? 1 : 0)
-    .allowsHitTesting(isShown)
-    .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isShown)
-    .animation(reduceMotion ? nil : .easeInOut(duration: 0.12), value: isVolumeHovered)
-    .animation(reduceMotion ? nil : .easeInOut(duration: 0.12), value: isCloseHovered)
-  }
+private enum MiniTrackSwitchDirection {
+  case forward
+  case backward
 }
 
 private struct ArtworkAmbientBackdrop: View {
@@ -1363,9 +1529,9 @@ private struct MiniVolumePopoverPill: View {
     HStack(spacing: 4) {
       Button(action: onToggleMute) {
         Image(systemName: speakerIcon)
-          .font(.system(size: 10, weight: .semibold))
+          .font(.system(size: 11, weight: .semibold))
           .foregroundStyle(.primary.opacity(0.88))
-          .frame(width: 18, height: 18)
+          .frame(width: 22, height: 22)
           .contentShape(Circle())
       }
       .buttonStyle(.plain)
@@ -1408,18 +1574,18 @@ private struct MiniVolumePopoverPill: View {
             }
         )
       }
-      .frame(width: 58, height: 18)
+      .frame(width: 48, height: 22)
     }
-    .padding(.leading, 4)
-    .padding(.trailing, 8)
-    .frame(height: 22)
+    .padding(.leading, 2)
+    .padding(.trailing, 6)
+    .frame(height: 26)
     .background {
       let fill: Color =
         colorScheme == .dark
         ? Color.white.opacity(0.14)
         : Color.black.opacity(0.08)
       ZStack {
-        shape.fill(.ultraThinMaterial).opacity(0.65)
+        shape.fill(.regularMaterial)
         shape.fill(fill)
       }
       .overlay {
@@ -1667,7 +1833,6 @@ private final class MiniPlayerAnchorController {
     isTransitioning = true
     isProgrammaticAnimating = true
 
-    // Allow window min/max height to cover both start and end heights during animation
     let lowH = min(window.frame.height, targetHeight)
     let highH = max(window.frame.height, targetHeight)
     window.minSize = NSSize(width: minWidth, height: lowH)
@@ -1697,7 +1862,7 @@ private final class MiniPlayerAnchorController {
           if abs(finalFrame.maxY - pinnedTop) > 0.5 || abs(finalFrame.height - targetHeight) > 0.5 {
             finalFrame.size.height = targetHeight
             finalFrame.origin.y = pinnedTop - targetHeight
-            win.setFrame(finalFrame, display: true, animate: false)
+            win.setFrame(finalFrame, display: false, animate: false)
           }
         }
         self.isProgrammaticAnimating = false
@@ -1848,6 +2013,85 @@ private struct MiniPlayerTopAnchorWindowSync: NSViewRepresentable {
     deinit {
       if let resizeObserver {
         NotificationCenter.default.removeObserver(resizeObserver)
+      }
+    }
+  }
+}
+
+private struct CompactArtworkContextMenuItems: View {
+  let track: Track
+
+  @Environment(PlayerController.self) private var player
+  @Environment(LibraryStore.self) private var library
+  @Environment(QueueStore.self) private var queues
+  @Environment(\.toastManager) private var toastManager
+
+  var body: some View {
+    let isFav = library.isFavourite(track.id)
+    let activeQueueID = queues.activeID
+    let otherQueues = queues.queues.filter { $0.id != activeQueueID }
+
+    Button {
+      player.playNext([track.id])
+      toastManager.show(L10n.tr("Playing Next"))
+    } label: {
+      Label(L10n.tr("Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward")
+    }
+
+    Menu {
+      ForEach(otherQueues) { queue in
+        Button {
+          queues.update(queue.id) { $0.append([track.id]) }
+          toastManager.show(L10n.tr("Added to Queue"))
+        } label: {
+          Label(L10n.displayQueueName(queue.name), systemImage: "music.note.list")
+        }
+      }
+      if otherQueues.isEmpty {
+        Text(L10n.tr("No Other Queues"))
+      }
+    } label: {
+      Label(L10n.tr("Add to Other Queues"), systemImage: "rectangle.stack.badge.plus")
+    }
+
+    Button {
+      let _ = queues.addQueue(
+        name: track.title,
+        trackIDs: [track.id],
+        startAt: 0,
+        activate: true
+      )
+      toastManager.show(L10n.tr("Playing in New Queue"))
+    } label: {
+      Label(L10n.tr("Play in New Queue"), systemImage: "plus.rectangle.on.folder")
+    }
+
+    if let url = library.url(for: track) {
+      Button {
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+      } label: {
+        Label(L10n.tr("Show in Finder"), systemImage: "folder")
+      }
+    }
+
+    Divider()
+
+    Button {
+      library.toggleFavourite(track.id)
+    } label: {
+      Label(
+        isFav ? L10n.tr("Remove from Favourites") : L10n.tr("Add to Favourites"),
+        systemImage: isFav ? "heart.slash" : "heart"
+      )
+    }
+
+    if let activeQueue = queues.active,
+       let idx = activeQueue.trackIDs.firstIndex(of: track.id) {
+      Divider()
+      Button(role: .destructive) {
+        queues.updateActive { $0.remove(at: idx) }
+      } label: {
+        Label(L10n.tr("Remove from Queue"), systemImage: "minus.circle")
       }
     }
   }

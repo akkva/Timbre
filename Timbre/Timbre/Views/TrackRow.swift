@@ -664,7 +664,7 @@ struct TrackMenuItems: View {
       }
     }
     if options.showsAddToOtherQueue && queues.queues.count > 1 {
-      Menu(L10n.tr("Add to Another Queue"), systemImage: "rectangle.stack.badge.plus") {
+      Menu(L10n.tr("Add to Other Queues"), systemImage: "rectangle.stack.badge.plus") {
         ForEach(queues.queues.filter { $0.id != queues.viewedQueueID }) { queue in
           Button(L10n.displayQueueName(queue.name)) {
             player.addToQueue(ids, queue: queue.id)
