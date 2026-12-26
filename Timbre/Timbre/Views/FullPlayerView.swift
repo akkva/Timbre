@@ -539,7 +539,10 @@ struct FullPlayerView: View {
     return ZStack(alignment: .bottomTrailing) {
       ZStack {
         LyricsView(embedded: true, allowsHoverTranslationToggle: true)
-          .padding(.top, 28)
+          .environment(\.isFullPlayerLyrics, true)
+          .padding(.leading, 32)
+          .padding(.trailing, 80)
+          .padding(.top, 60)
           .background(Color.clear)
           .opacity(isLyrics ? 1 : 0)
           .offset(x: reduceMotion ? 0 : (isLyrics ? 0 : -TimbreMotion.peerSlideOffset))
@@ -552,7 +555,9 @@ struct FullPlayerView: View {
           autoScrollToPlayingTrack: isQueue,
           showsToolbarActions: false
         )
-        .padding(.top, 28)
+        .padding(.leading, 32)
+        .padding(.trailing, 80)
+        .padding(.top, 60)
         .modifier(InlineNavTitleDisplayModifier())
         .scrollContentBackground(.hidden)
         .background(Color.clear)
@@ -591,8 +596,8 @@ struct FullPlayerView: View {
         isTransitioning: isTransitioning,
         onClose: onClose
       )
-      .padding(.trailing, 20)
-      .padding(.bottom, 18)
+      .padding(.trailing, 24)
+      .padding(.bottom, 14)
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color.clear)
@@ -1116,7 +1121,7 @@ private struct PlayerPage: View {
   @State private var switchDirection: TrackSwitchDirection = .forward
   @State private var isVolumeExpanded = false
 
-  private let lowerSectionHorizontalPadding: CGFloat = 46
+  private let lowerSectionHorizontalPadding: CGFloat = 64
 
   var body: some View {
     VStack(spacing: 10) {
@@ -1133,8 +1138,9 @@ private struct PlayerPage: View {
             .id(track.id)
             .transition(artworkTransition)
         }
+        .shadow(color: .black.opacity(0.36), radius: 24, x: 0, y: 14)
         .compositingGroup()
-        .scaleEffect(reduceMotion ? 1.0 : (player.isPlaying ? 1.0 : 0.88))
+        .scaleEffect(reduceMotion ? 1.0 : (player.isPlaying ? 1.0 : 0.80))
         .animation(
           isTransitioning || reduceMotion
             ? nil : .spring(response: 0.42, dampingFraction: 0.78),
@@ -1145,7 +1151,7 @@ private struct PlayerPage: View {
             ? nil : .spring(response: 0.38, dampingFraction: 0.86),
           value: track.id
         )
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 24)
         .offset(x: reduceMotion ? 0 : artworkDragOffset)
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
@@ -1177,15 +1183,16 @@ private struct PlayerPage: View {
         .accessibilityLabel(L10n.tr("Artwork"))
         .zIndex(0)
 
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
           HStack(alignment: .center, spacing: 8) {
             ZStack(alignment: .leading) {
-              VStack(alignment: .leading, spacing: 4) {
+              VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
                   .font(.title2.weight(.semibold))
                   .foregroundStyle(titleColor)
                   .lineLimit(2)
                 Text("\(L10n.displayArtist(track.artist)) — \(L10n.displayAlbum(track.album))")
+                  .font(.body)
                   .foregroundStyle(subtitleColor)
                   .lineLimit(1)
               }
@@ -1311,11 +1318,12 @@ private struct PlayerPage: View {
         }
       }
     }
-    .frame(maxWidth: 560)
+    .frame(maxWidth: 480)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(.horizontal, 24)
-    .padding(.top, showsClose ? 24 : 48)
-    .padding(.bottom, 14)
+    .padding(.leading, 24)
+    .padding(.trailing, showsClose ? 24 : 4)
+    .padding(.top, showsClose ? 24 : 60)
+    .padding(.bottom, 60)
     .onChange(of: isTransitioning) { _, active in
       if !active {
         isClosing = false
@@ -1444,11 +1452,11 @@ private struct PlayerPage: View {
         player.togglePlayPause()
       } label: {
         Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-          .font(.system(size: 46))
+          .font(.system(size: 36))
           .foregroundStyle(titleColor)
           .contentTransition(.symbolEffect(.replace))
           .animation(TimbreMotion.symbolToggle(reduceMotion: reduceMotion), value: player.isPlaying)
-          .frame(width: 58, height: 58)
+          .frame(width: 48, height: 48)
           .contentShape(Circle())
       }
       .buttonStyle(FullPlayerPlayPauseButtonStyle(reduceMotion: reduceMotion))

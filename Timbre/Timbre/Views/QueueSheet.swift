@@ -402,6 +402,7 @@ private struct QueuesContentView: View {
                   isActive: isRowActive,
                   isPlayingTrack: isRowActive ? isAudioPlaying : false,
                   isAvailable: available,
+                  isFullPlayerInspector: isFullPlayerInspector,
                   useNeutralTint: useNeutralTint,
                   neutralActiveColor: rowNeutralActiveColor,
                   chipAccentColor: chipAccentColor,
@@ -630,6 +631,7 @@ private struct QueueTrackRowContainer: View {
   let isActive: Bool
   let isPlayingTrack: Bool
   let isAvailable: Bool
+  var isFullPlayerInspector: Bool = false
   let useNeutralTint: Bool
   let neutralActiveColor: Color?
   let chipAccentColor: Color?
@@ -664,7 +666,12 @@ private struct QueueTrackRowContainer: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .background {
         if highlightColor != .clear {
-          highlightColor
+          if isFullPlayerInspector {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+              .fill(highlightColor)
+          } else {
+            highlightColor
+          }
         }
       }
       .overlay(alignment: .bottom) {

@@ -9,6 +9,10 @@ private struct MiniPlayerLyricsHighlightColorKey: EnvironmentKey {
   static let defaultValue: Color? = nil
 }
 
+private struct FullPlayerLyricsFontOverrideKey: EnvironmentKey {
+  static let defaultValue: Bool = false
+}
+
 extension EnvironmentValues {
   var playerLyricsHighlightColor: Color? {
     get { self[PlayerLyricsHighlightColorKey.self] }
@@ -18,6 +22,11 @@ extension EnvironmentValues {
   var miniPlayerLyricsHighlightColor: Color? {
     get { self[MiniPlayerLyricsHighlightColorKey.self] }
     set { self[MiniPlayerLyricsHighlightColorKey.self] = newValue }
+  }
+
+  var isFullPlayerLyrics: Bool {
+    get { self[FullPlayerLyricsFontOverrideKey.self] }
+    set { self[FullPlayerLyricsFontOverrideKey.self] = newValue }
   }
 }
 
@@ -45,6 +54,7 @@ struct LyricsView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.playerLyricsHighlightColor) private var fullPlayerHighlightColor
   @Environment(\.miniPlayerLyricsHighlightColor) private var miniPlayerHighlightColor
+  @Environment(\.isFullPlayerLyrics) private var isFullPlayerLyrics
 
   @AppStorage("timbre.lyrics.showTranslation") private var showTranslation = true
   @State private var lyricsPreferences = LyricsPreferencesStore()
@@ -550,18 +560,34 @@ struct LyricsView: View {
   }
 
   private var timedLyricBaseFontSize: CGFloat {
+    let base: CGFloat = {
+      switch themeManager.settings.lyricsFontSize {
+      case .compact: return 17
+      case .medium: return 20
+      case .large: return 24
+      }
+    }()
+    guard embedded && isFullPlayerLyrics else { return base }
     switch themeManager.settings.lyricsFontSize {
-    case .compact: return 17
-    case .medium: return 20
-    case .large: return 24
+    case .compact: return 24
+    case .medium: return 28
+    case .large: return 32
     }
   }
 
   private var plainLyricBaseFontSize: CGFloat {
+    let base: CGFloat = {
+      switch themeManager.settings.lyricsFontSize {
+      case .compact: return 15
+      case .medium: return 17
+      case .large: return 20
+      }
+    }()
+    guard embedded && isFullPlayerLyrics else { return base }
     switch themeManager.settings.lyricsFontSize {
-    case .compact: return 15
-    case .medium: return 17
-    case .large: return 20
+    case .compact: return 20
+    case .medium: return 23
+    case .large: return 27
     }
   }
 
