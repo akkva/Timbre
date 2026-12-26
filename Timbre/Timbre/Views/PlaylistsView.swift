@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 enum PlaylistRef: Hashable {
@@ -389,6 +390,10 @@ struct PlaylistsView: View {
     .safeAreaInset(edge: .bottom, spacing: 0) {
       Color.clear
         .frame(height: SidebarRootView.floatingPlayerBottomClearance)
+        .allowsHitTesting(false)
+    }
+    .overlay(alignment: .bottom) {
+      PlaylistBottomFadeMask(height: 96)
         .allowsHitTesting(false)
     }
     .onGeometryChange(for: CGFloat.self) { proxy in
@@ -884,6 +889,10 @@ struct PlaylistDetailView: View {
           .frame(height: SidebarRootView.floatingPlayerBottomClearance)
           .allowsHitTesting(false)
       }
+    }
+    .overlay(alignment: .bottom) {
+      PlaylistBottomFadeMask(height: 96)
+        .allowsHitTesting(false)
     }
     .toolbar {
       ToolbarItemGroup(placement: .automatic) {
@@ -1552,5 +1561,32 @@ struct AddSongsToPlaylistSheet: View {
       }
     }
     .frame(minWidth: 480, idealWidth: 540, minHeight: 380, idealHeight: 460)
+  }
+}
+
+private struct PlaylistBottomFadeMask: View {
+  var height: CGFloat = 96
+
+  @Environment(\.colorScheme) private var colorScheme
+
+  private var bottomFadeColor: Color {
+    colorScheme == .dark
+      ? Color(nsColor: .windowBackgroundColor)
+      : Color(nsColor: .windowBackgroundColor)
+  }
+
+  var body: some View {
+    LinearGradient(
+      stops: [
+        .init(color: .clear, location: 0.0),
+        .init(color: bottomFadeColor.opacity(0.45), location: 0.55),
+        .init(color: bottomFadeColor.opacity(0.88), location: 1.0),
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+    .frame(height: height)
+    .frame(maxWidth: .infinity, alignment: .bottom)
+    .ignoresSafeArea(.all, edges: .bottom)
   }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct StatsView: View {
@@ -118,6 +119,10 @@ struct StatsView: View {
     .safeAreaInset(edge: .bottom, spacing: 0) {
       Color.clear
         .frame(height: SidebarRootView.floatingPlayerBottomClearance)
+        .allowsHitTesting(false)
+    }
+    .overlay(alignment: .bottom) {
+      StatsBottomFadeMask(height: 96)
         .allowsHitTesting(false)
     }
     .navigationTitle(L10n.tr("Stats"))
@@ -394,5 +399,32 @@ private struct StatsListeningTimeCell: View {
         .minimumScaleFactor(0.8)
     }
     .frame(maxWidth: .infinity)
+  }
+}
+
+private struct StatsBottomFadeMask: View {
+  var height: CGFloat = 96
+
+  @Environment(\.colorScheme) private var colorScheme
+
+  private var bottomFadeColor: Color {
+    colorScheme == .dark
+      ? Color(nsColor: .windowBackgroundColor)
+      : Color(nsColor: .windowBackgroundColor)
+  }
+
+  var body: some View {
+    LinearGradient(
+      stops: [
+        .init(color: .clear, location: 0.0),
+        .init(color: bottomFadeColor.opacity(0.45), location: 0.55),
+        .init(color: bottomFadeColor.opacity(0.88), location: 1.0),
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+    .frame(height: height)
+    .frame(maxWidth: .infinity, alignment: .bottom)
+    .ignoresSafeArea(.all, edges: .bottom)
   }
 }

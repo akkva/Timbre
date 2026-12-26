@@ -72,6 +72,10 @@ struct SettingsView: View {
         .frame(height: SidebarRootView.floatingPlayerBottomClearance)
         .allowsHitTesting(false)
     }
+    .overlay(alignment: .bottom) {
+      SettingsBottomFadeMask(height: 96)
+        .allowsHitTesting(false)
+    }
     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     .scrollContentBackground(.hidden)
     .background {
@@ -703,5 +707,32 @@ struct SettingsView: View {
     default:
       Color(hex: preset.accentHex ?? AppearanceSettings.defaultAccentHex)!
     }
+  }
+}
+
+private struct SettingsBottomFadeMask: View {
+  var height: CGFloat = 96
+
+  @Environment(\.colorScheme) private var colorScheme
+
+  private var bottomFadeColor: Color {
+    colorScheme == .dark
+      ? Color(nsColor: .windowBackgroundColor)
+      : Color(nsColor: .windowBackgroundColor)
+  }
+
+  var body: some View {
+    LinearGradient(
+      stops: [
+        .init(color: .clear, location: 0.0),
+        .init(color: bottomFadeColor.opacity(0.45), location: 0.55),
+        .init(color: bottomFadeColor.opacity(0.88), location: 1.0),
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+    .frame(height: height)
+    .frame(maxWidth: .infinity, alignment: .bottom)
+    .ignoresSafeArea(.all, edges: .bottom)
   }
 }

@@ -24,6 +24,13 @@ private struct BatchDeleteRequest: Identifiable {
   let tracks: [Track]
 }
 
+private struct DetailViewActivePreferenceKey: PreferenceKey {
+  static let defaultValue: Bool = false
+  static func reduce(value: inout Bool, nextValue: () -> Bool) {
+    value = value || nextValue()
+  }
+}
+
 private struct AlbumsInlineNavTitleModifier: ViewModifier {
   func body(content: Content) -> some View {
     content
@@ -184,6 +191,7 @@ struct AlbumsView: View {
   @State private var lastHandledCurrentPageSearchTrigger = 0
 
   @State private var dismissEventMonitor: Any?
+  @State private var childDetailActive = false
   @State private var inlineSearchFieldRef = WeakSearchFieldBox()
 
   private var trimmedQuery: String {
@@ -790,6 +798,15 @@ struct AlbumsView: View {
       )
     } action: { newWidth in
       syncAvailableWidth(newWidth)
+    }
+    .onPreferenceChange(DetailViewActivePreferenceKey.self) { active in
+      childDetailActive = active
+    }
+    .overlay(alignment: .bottom) {
+      if !childDetailActive && navigation.sidebarDetailPath.isEmpty && navigation.libraryPath.isEmpty {
+        BottomFadeMask(height: isSelecting ? 112 : 96)
+          .allowsHitTesting(false)
+      }
     }
     .navigationTitle(L10n.tr("Albums"))
     .modifier(AlbumsInlineNavTitleModifier())
@@ -1683,6 +1700,11 @@ struct AlbumDetailView: View {
       .environment(\.locale, languageManager.effectiveLocale)
       .applyTheme(themeManager)
     }
+    .preference(key: DetailViewActivePreferenceKey.self, value: true)
+    .overlay(alignment: .bottom) {
+      BottomFadeMask(height: isSelecting ? 140 : 128)
+        .allowsHitTesting(false)
+    }
   }
 
   private func exitSelectionMode() {
@@ -2483,6 +2505,12 @@ struct ArtistsView: View {
       else { return }
       expandSearch()
     }
+    .overlay(alignment: .bottom) {
+      if navigation.sidebarDetailPath.isEmpty && navigation.libraryPath.isEmpty {
+        BottomFadeMask(height: 96)
+          .allowsHitTesting(false)
+      }
+    }
   }
 }
 
@@ -2965,6 +2993,11 @@ struct ArtistDetailView: View {
     .navigationDestination(item: $selectedAlbum) { album in
       AlbumDetailView(album: album)
     }
+    .preference(key: DetailViewActivePreferenceKey.self, value: true)
+    .overlay(alignment: .bottom) {
+      BottomFadeMask(height: 128)
+        .allowsHitTesting(false)
+    }
   }
 
   @ViewBuilder
@@ -3055,5 +3088,24 @@ private struct ArtistDetailTrackRowView: View {
     .contextMenu {
       TrackMenuItems(ids: [track.id], favouriteID: track.id, hideArtistInGoTo: true)
     }
+  }
+}
+
+private struct BottomFadeMask: View {
+  var height: CGFloat = 96
+
+  var body: some View {
+    LinearGradient(
+      stops: [
+        .init(color: .clear, location: 0.0),
+        .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.45), location: 0.55),
+        .init(color: Color(nsColor: .windowBackgroundColor).opacity(0.88), location: 1.0),
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+    .frame(height: height)
+    .frame(maxWidth: .infinity, alignment: .bottom)
+    .ignoresSafeArea(.all, edges: .bottom)
   }
 }

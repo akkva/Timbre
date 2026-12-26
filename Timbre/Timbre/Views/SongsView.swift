@@ -203,6 +203,10 @@ struct SongsView: View {
         ScrollViewReader { proxy in
           ZStack(alignment: .bottomTrailing) {
             songListView(proxy: proxy)
+            if !isSelecting {
+              bottomFadeMask
+                .allowsHitTesting(false)
+            }
             locateCurrentTrackButton(proxy: proxy)
           }
         }
@@ -428,6 +432,25 @@ struct SongsView: View {
     if !errors.isEmpty {
       batchDeleteError = errors.joined(separator: "\n")
     }
+  }
+
+  private var bottomFadeMask: some View {
+    LinearGradient(
+      stops: [
+        .init(color: .clear, location: 0.0),
+        .init(color: bottomFadeColor.opacity(0.45), location: 0.55),
+        .init(color: bottomFadeColor.opacity(0.88), location: 1.0),
+      ],
+      startPoint: .top,
+      endPoint: .bottom
+    )
+    .frame(maxWidth: .infinity)
+    .frame(height: isSelecting ? 110 : 96)
+    .ignoresSafeArea(edges: .bottom)
+  }
+
+  private var bottomFadeColor: Color {
+    Color(nsColor: .windowBackgroundColor)
   }
 
   // MARK: - List & Locate Current Track
