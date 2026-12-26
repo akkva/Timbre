@@ -66,282 +66,6 @@ private struct WindowAccessor: NSViewRepresentable {
   }
 }
 
-private enum WindowToolbarVisibilityController {
-  private struct SavedItemState {
-    let isHidden: Bool
-    let alphaValue: CGFloat
-    let isEnabled: Bool?
-  }
-
-  private struct SavedHostState {
-    let view: NSView
-    let isHidden: Bool
-    let alphaValue: CGFloat
-  }
-
-  private struct SavedWindowState {
-    let titleVisibility: NSWindow.TitleVisibility
-    let toolbarWasVisible: Bool?
-    let items: [String: SavedItemState]
-    let hosts: [ObjectIdentifier: SavedHostState]
-  }
-
-  private static var savedByWindow: [ObjectIdentifier: SavedWindowState] = [:]
-  private static weak var activeHostWindow: NSWindow?
-  private static var restoreGenerationByWindow: [ObjectIdentifier: UInt64] = [:]
-
-  static func registerHostWindow(_ window: NSWindow?) {
-    if let window {
-      activeHostWindow = window
-    }
-  }
-
-  static func resolveWindow(_ fallback: NSWindow?) -> NSWindow? {
-    activeHostWindow ?? fallback ?? NSApp.keyWindow ?? NSApp.mainWindow
-  }
-
-  static func isFullScreen(_ window: NSWindow?) -> Bool {
-    guard let window = resolveWindow(window) else { return false }
-    return window.styleMask.contains(.fullScreen)
-  }
-
-  private static func withoutAnimation(_ block: () -> Void) {
-    NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0
-      context.allowsImplicitAnimation = false
-      block()
-    }
-  }
-
-  private static func isTrafficLightView(_ view: NSView) -> Bool {
-    let cls = NSStringFromClass(type(of: view))
-    if cls.contains("TrafficLight") || cls.contains("CloseButton") || cls.contains("MinimizeButton") || cls.contains("ZoomButton") {
-      return true
-    }
-    return view.frame.minX < 110 && view.frame.width <= 90 && view.frame.height <= 40
-  }
-
-  private static func recordAndHide(_ view: NSView, into hostMap: inout [ObjectIdentifier: SavedHostState]) {
-    let hKey = ObjectIdentifier(view)
-    if hostMap[hKey] == nil {
-      hostMap[hKey] = SavedHostState(
-        view: view,
-        isHidden: view.isHidden,
-        alphaValue: view.alphaValue
-      )
-    }
-    if !view.isHidden { view.isHidden = true }
-    if view.alphaValue != 0 { view.alphaValue = 0 }
-  }
-
-  private static func collectToolbarItemHosts(
-    for itemView: NSView,
-    into hostMap: inout [ObjectIdentifier: SavedHostState]
-  ) {
-    var current: NSView? = itemView.superview
-    var depth = 0
-    while let host = current, depth < 5 {
-      let cls = NSStringFromClass(type(of: host))
-      if cls.contains("ItemViewer") || cls.contains("ToolbarItem") || cls.contains("Glass") {
-        recordAndHide(host, into: &hostMap)
-      }
-      if cls.contains("NSToolbarView") || cls.contains("TitlebarContainerView") {
-        break
-      }
-      current = host.superview
-      depth += 1
-    }
-  }
-
-  private static func collectGlassChromeHosts(
-    in root: NSView,
-    into hostMap: inout [ObjectIdentifier: SavedHostState],
-    depth: Int = 0
-  ) {
-    guard depth < 6 else { return }
-    for subview in root.subviews {
-      if isTrafficLightView(subview) { continue }
-      let cls = NSStringFromClass(type(of: subview))
-      let looksLikeButtonShell =
-        (cls.contains("Glass") || cls.contains("ItemViewer") || cls.contains("ButtonGroup") || cls.contains("VisualEffect"))
-        && subview.frame.height <= 56
-        && subview.frame.width > 16
-
-      if looksLikeButtonShell {
-        recordAndHide(subview, into: &hostMap)
-      }
-      collectGlassChromeHosts(in: subview, into: &hostMap, depth: depth + 1)
-    }
-  }
-
-  private static func collectTitleChromeHosts(
-    in root: NSView,
-    rootHeight: CGFloat,
-    into hostMap: inout [ObjectIdentifier: SavedHostState],
-    depth: Int = 0
-  ) {
-    guard depth < 6 else { return }
-    for subview in root.subviews {
-      if isTrafficLightView(subview) { continue }
-      let cls = NSStringFromClass(type(of: subview))
-      let inTopTitleBand = subview.frame.maxY >= rootHeight - 72 && subview.frame.height <= 44
-      let isTitleLike =
-        cls.contains("Title")
-        || cls.contains("Label")
-        || (subview is NSTextField && inTopTitleBand)
-
-      if isTitleLike && inTopTitleBand {
-        recordAndHide(subview, into: &hostMap)
-      }
-      collectTitleChromeHosts(in: subview, rootHeight: rootHeight, into: &hostMap, depth: depth + 1)
-    }
-  }
-
-  static func setToolbarHidden(_ hidden: Bool, in window: NSWindow?) {
-    guard let window = resolveWindow(window) else { return }
-    let winKey = ObjectIdentifier(window)
-    let fullScreen = window.styleMask.contains(.fullScreen)
-
-    if hidden {
-      restoreGenerationByWindow[winKey] = (restoreGenerationByWindow[winKey] ?? 0) &+ 1
-      withoutAnimation {
-        let existing = savedByWindow[winKey]
-        let titleVis = existing?.titleVisibility ?? window.titleVisibility
-        var itemMap = existing?.items ?? [:]
-        var hostMap = existing?.hosts ?? [:]
-
-        if window.titleVisibility != .hidden {
-          window.titleVisibility = .hidden
-        }
-
-        if fullScreen {
-          let wasVisible = existing?.toolbarWasVisible ?? window.toolbar?.isVisible
-          if let toolbar = window.toolbar, toolbar.isVisible {
-            toolbar.isVisible = false
-          }
-          savedByWindow[winKey] = SavedWindowState(
-            titleVisibility: titleVis,
-            toolbarWasVisible: wasVisible,
-            items: itemMap,
-            hosts: hostMap
-          )
-          return
-        }
-
-        if let toolbar = window.toolbar {
-          for (idx, item) in toolbar.items.enumerated() {
-            let key = "\(item.itemIdentifier.rawValue)#\(idx)"
-            if let view = item.view {
-              if itemMap[key] == nil {
-                itemMap[key] = SavedItemState(
-                  isHidden: view.isHidden,
-                  alphaValue: view.alphaValue,
-                  isEnabled: (view as? NSControl)?.isEnabled
-                )
-              }
-              if !view.isHidden { view.isHidden = true }
-              if view.alphaValue != 0 { view.alphaValue = 0 }
-              if let control = view as? NSControl, control.isEnabled {
-                control.isEnabled = false
-              }
-              collectToolbarItemHosts(for: view, into: &hostMap)
-            }
-          }
-        }
-
-        if let titlebarRoot = window.contentView?.superview {
-          collectGlassChromeHosts(in: titlebarRoot, into: &hostMap)
-          collectTitleChromeHosts(in: titlebarRoot, rootHeight: titlebarRoot.bounds.height, into: &hostMap)
-        }
-
-        savedByWindow[winKey] = SavedWindowState(
-          titleVisibility: titleVis,
-          toolbarWasVisible: existing?.toolbarWasVisible,
-          items: itemMap,
-          hosts: hostMap
-        )
-      }
-    } else {
-      restoreGenerationByWindow[winKey] = (restoreGenerationByWindow[winKey] ?? 0) &+ 1
-      let gen = restoreGenerationByWindow[winKey] ?? 0
-      let saved = savedByWindow.removeValue(forKey: winKey)
-
-      withoutAnimation {
-        if let saved, window.titleVisibility != saved.titleVisibility {
-          window.titleVisibility = saved.titleVisibility
-        }
-
-        if let toolbar = window.toolbar {
-          let targetVisible = saved?.toolbarWasVisible ?? true
-          if toolbar.isVisible != targetVisible {
-            toolbar.isVisible = targetVisible
-          }
-        }
-
-        if let saved {
-          for (_, entry) in saved.hosts {
-            if entry.view.isHidden != entry.isHidden {
-              entry.view.isHidden = entry.isHidden
-            }
-            if entry.view.alphaValue != entry.alphaValue {
-              entry.view.alphaValue = entry.alphaValue
-            }
-          }
-        }
-
-        if let toolbar = window.toolbar {
-          for (idx, item) in toolbar.items.enumerated() {
-            let key = "\(item.itemIdentifier.rawValue)#\(idx)"
-            if let view = item.view {
-              if let state = saved?.items[key] {
-                if view.isHidden != state.isHidden { view.isHidden = state.isHidden }
-                if view.alphaValue != state.alphaValue { view.alphaValue = state.alphaValue }
-                if let control = view as? NSControl, let wasEnabled = state.isEnabled {
-                  if control.isEnabled != wasEnabled { control.isEnabled = wasEnabled }
-                }
-              } else {
-                view.isHidden = false
-                view.alphaValue = 1
-                (view as? NSControl)?.isEnabled = true
-              }
-            }
-          }
-        }
-
-        if let titlebarRoot = window.contentView?.superview {
-          titlebarRoot.needsLayout = true
-          titlebarRoot.layoutSubtreeIfNeeded()
-        }
-      }
-
-      DispatchQueue.main.async {
-        guard restoreGenerationByWindow[winKey] == gen,
-              savedByWindow[winKey] == nil,
-              let currentWindow = resolveWindow(window) else { return }
-        withoutAnimation {
-          if let toolbar = currentWindow.toolbar {
-            let targetVisible = saved?.toolbarWasVisible ?? true
-            if toolbar.isVisible != targetVisible {
-              toolbar.isVisible = targetVisible
-            }
-            for item in toolbar.items {
-              if let view = item.view {
-                view.isHidden = false
-                view.alphaValue = 1
-                (view as? NSControl)?.isEnabled = true
-              }
-            }
-          }
-          if let titlebarRoot = currentWindow.contentView?.superview {
-            titlebarRoot.needsLayout = true
-            titlebarRoot.layoutSubtreeIfNeeded()
-          }
-        }
-      }
-    }
-  }
-}
-
 private enum TitlebarSeparatorHider {
   static func hideSeparators(in window: NSWindow?) {
     guard let window else { return }
@@ -398,71 +122,255 @@ private enum TitlebarSeparatorHider {
   }
 }
 
+private final class HiddenChromeRecord {
+  weak var view: NSView?
+  let wasHidden: Bool
+  let previousAlpha: CGFloat
+
+  init(view: NSView, wasHidden: Bool, previousAlpha: CGFloat) {
+    self.view = view
+    self.wasHidden = wasHidden
+    self.previousAlpha = previousAlpha
+  }
+}
+
+private enum ToolbarItemsVisibilityController {
+  private static var recordsByWindow: [ObjectIdentifier: [HiddenChromeRecord]] = [:]
+
+  static func setItemsHidden(_ hidden: Bool, in window: NSWindow?) {
+    guard let window else { return }
+    let key = ObjectIdentifier(window)
+
+    if !hidden {
+      restore(for: window, key: key)
+      return
+    }
+
+    guard let containerView = window.contentView?.superview else { return }
+    let trafficButtons: Set<ObjectIdentifier> = Set(
+      [.closeButton, .miniaturizeButton, .zoomButton].compactMap { type in
+        window.standardWindowButton(type).map { ObjectIdentifier($0) }
+      }
+    )
+
+    var records = recordsByWindow[key] ?? []
+    var existingIDs = Set(records.compactMap { $0.view.map(ObjectIdentifier.init) })
+
+    func hideView(_ view: NSView) {
+      let id = ObjectIdentifier(view)
+      if !existingIDs.contains(id) {
+        existingIDs.insert(id)
+        records.append(
+          HiddenChromeRecord(
+            view: view,
+            wasHidden: view.isHidden,
+            previousAlpha: view.alphaValue
+          )
+        )
+      }
+      view.alphaValue = 0
+      view.isHidden = true
+    }
+
+    func containsTrafficLight(_ view: NSView) -> Bool {
+      let id = ObjectIdentifier(view)
+      if trafficButtons.contains(id) { return true }
+      let cls = NSStringFromClass(type(of: view))
+      if cls.contains("WindowButton") { return true }
+      return view.subviews.contains(where: containsTrafficLight)
+    }
+
+    func isBackgroundLayer(_ view: NSView, className: String, window: NSWindow) -> Bool {
+      if className.contains("TitlebarContainer")
+        || className.contains("TitlebarBackground")
+        || className.contains("ThemeFrame")
+        || className.contains("VisualEffect")
+        || className.contains("Backdrop")
+      {
+        return true
+      }
+      if view.bounds.width >= window.frame.width - 24 && view.bounds.height <= 96 {
+        return true
+      }
+      return false
+    }
+
+    func walk(_ view: NSView) {
+      for subview in view.subviews {
+        if subview === window.contentView { continue }
+        let className = NSStringFromClass(type(of: subview))
+
+        if containsTrafficLight(subview) {
+          walk(subview)
+          continue
+        }
+
+        if isBackgroundLayer(subview, className: className, window: window) {
+          walk(subview)
+          continue
+        }
+
+        if (className.contains("ToolbarItemViewer")
+          || className.contains("ToolbarButton")
+          || className.contains("NSTextField")
+          || className.contains("TitlebarTextField")
+          || className.contains("Label")
+          || className.contains("Glass")
+          || className.contains("Platter")
+          || className.contains("Pill"))
+          && subview.bounds.height > 0
+          && subview.bounds.height < 90
+        {
+          hideView(subview)
+          continue
+        }
+
+        walk(subview)
+      }
+    }
+
+    walk(containerView)
+    recordsByWindow[key] = records
+  }
+
+  private static func restore(for window: NSWindow, key: ObjectIdentifier) {
+    guard let records = recordsByWindow.removeValue(forKey: key) else { return }
+    for record in records {
+      guard let view = record.view else { continue }
+      view.isHidden = record.wasHidden
+      view.alphaValue = record.previousAlpha
+    }
+  }
+}
+
+private final class FullscreenChromeState {
+  var toolbarWasVisible: Bool?
+  var titleVisibility: NSWindow.TitleVisibility?
+  var titlebarAppearsTransparent: Bool?
+}
+
+private enum FullscreenToolbarController {
+  private static var states: [ObjectIdentifier: FullscreenChromeState] = [:]
+
+  static func apply(hideToolbar: Bool, in window: NSWindow?) {
+    guard let window else { return }
+    let isFullScreen = window.styleMask.contains(.fullScreen)
+    let shouldHide = hideToolbar && isFullScreen
+    let key = ObjectIdentifier(window)
+
+    if shouldHide {
+      let state = states[key] ?? FullscreenChromeState()
+      if state.toolbarWasVisible == nil, let toolbar = window.toolbar {
+        state.toolbarWasVisible = toolbar.isVisible
+      }
+      if state.titleVisibility == nil {
+        state.titleVisibility = window.titleVisibility
+      }
+      if state.titlebarAppearsTransparent == nil {
+        state.titlebarAppearsTransparent = window.titlebarAppearsTransparent
+      }
+      states[key] = state
+
+      window.titleVisibility = .hidden
+      window.titlebarAppearsTransparent = true
+      if let toolbar = window.toolbar, toolbar.isVisible {
+        toolbar.isVisible = false
+      }
+    } else {
+      restore(for: window, key: key)
+    }
+  }
+
+  private static func setStandardButtonsHidden(_ hidden: Bool, in window: NSWindow) {
+    for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      window.standardWindowButton(type)?.isHidden = hidden
+    }
+  }
+
+  private static func restore(for window: NSWindow, key: ObjectIdentifier) {
+    setStandardButtonsHidden(false, in: window)
+    guard let state = states.removeValue(forKey: key) else { return }
+    if let titleVisibility = state.titleVisibility {
+      window.titleVisibility = titleVisibility
+    }
+    if let transparent = state.titlebarAppearsTransparent {
+      window.titlebarAppearsTransparent = transparent
+    }
+    if let toolbar = window.toolbar, let wasVisible = state.toolbarWasVisible {
+      toolbar.isVisible = wasVisible
+    }
+  }
+}
+
 private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
   let overlayVisible: Bool
   let transitionActive: Bool
 
   @State private var hostWindow: NSWindow?
-  @State private var isFullScreen = false
 
   func body(content: Content) -> some View {
     content
       .background {
         WindowAccessor { window in
           if let window, window !== hostWindow {
+            if overlayVisible {
+              ToolbarItemsVisibilityController.setItemsHidden(false, in: hostWindow)
+            }
             hostWindow = window
-            WindowToolbarVisibilityController.registerHostWindow(window)
           }
-          let target = WindowToolbarVisibilityController.resolveWindow(hostWindow)
-          let fs = WindowToolbarVisibilityController.isFullScreen(target)
-          if fs != isFullScreen {
-            isFullScreen = fs
-          }
-          TitlebarSeparatorHider.hideSeparators(in: target)
+          syncWindowChrome()
         }
       }
+      .onAppear {
+        syncWindowChrome()
+      }
+      .onDisappear {
+        let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+        ToolbarItemsVisibilityController.setItemsHidden(false, in: target)
+        FullscreenToolbarController.apply(hideToolbar: false, in: target)
+      }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
-        let win = (note.object as? NSWindow) ?? WindowToolbarVisibilityController.resolveWindow(hostWindow)
-        WindowToolbarVisibilityController.registerHostWindow(win)
-        isFullScreen = true
-        if overlayVisible {
-          WindowToolbarVisibilityController.setToolbarHidden(true, in: win)
+        if let window = note.object as? NSWindow, hostWindow == nil || window === hostWindow {
+          syncWindowChrome()
         }
       }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
-        let win = (note.object as? NSWindow) ?? WindowToolbarVisibilityController.resolveWindow(hostWindow)
-        WindowToolbarVisibilityController.registerHostWindow(win)
-        isFullScreen = false
-        WindowToolbarVisibilityController.setToolbarHidden(overlayVisible, in: win)
-      }
-      .onAppear {
-        let target = WindowToolbarVisibilityController.resolveWindow(hostWindow)
-        isFullScreen = WindowToolbarVisibilityController.isFullScreen(target)
-        TitlebarSeparatorHider.hideSeparators(in: target)
-        if overlayVisible {
-          WindowToolbarVisibilityController.setToolbarHidden(true, in: target)
+        if let window = note.object as? NSWindow, hostWindow == nil || window === hostWindow {
+          syncWindowChrome()
         }
       }
-      .onChange(of: overlayVisible) { _, isVisible in
-        let target = WindowToolbarVisibilityController.resolveWindow(hostWindow)
-        isFullScreen = WindowToolbarVisibilityController.isFullScreen(target)
-        TitlebarSeparatorHider.hideSeparators(in: target)
-        WindowToolbarVisibilityController.setToolbarHidden(isVisible, in: target)
-        if isVisible {
-          DispatchQueue.main.async {
-            let resolved = WindowToolbarVisibilityController.resolveWindow(hostWindow)
-            WindowToolbarVisibilityController.setToolbarHidden(true, in: resolved)
-          }
-        }
+      .onChange(of: overlayVisible) { _, _ in
+        syncWindowChrome()
       }
       .onChange(of: transitionActive) { _, isActive in
-        let target = WindowToolbarVisibilityController.resolveWindow(hostWindow)
-        TitlebarSeparatorHider.hideSeparators(in: target)
+        syncWindowChrome()
         if !isActive {
-          WindowToolbarVisibilityController.setToolbarHidden(overlayVisible, in: target)
+          let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
           TitlebarSeparatorHider.refreshSplitCursorRects(in: target)
         }
       }
+  }
+
+  private func applyChrome(to window: NSWindow?) {
+    guard let window else { return }
+    TitlebarSeparatorHider.hideSeparators(in: window)
+    ToolbarItemsVisibilityController.setItemsHidden(overlayVisible, in: window)
+    FullscreenToolbarController.apply(hideToolbar: overlayVisible, in: window)
+  }
+
+  private func syncWindowChrome() {
+    let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+    applyChrome(to: target)
+    DispatchQueue.main.async {
+      let resolved = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+      applyChrome(to: resolved)
+    }
+    if transitionActive {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
+        let resolved = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+        applyChrome(to: resolved)
+      }
+    }
   }
 }
 
@@ -527,7 +435,6 @@ struct RootView: View {
       }
       localShowPlayer = presented
       navigation.showPlayer = presented
-
     }
 
     if presented {
@@ -561,8 +468,7 @@ struct RootView: View {
         isPlayerTransitionActive = false
         isPlayerDismissing = false
       }
-      let resolvedWindow = WindowToolbarVisibilityController.resolveWindow(nil)
-      TitlebarSeparatorHider.refreshSplitCursorRects(in: resolvedWindow)
+      TitlebarSeparatorHider.refreshSplitCursorRects(in: NSApp.keyWindow ?? NSApp.mainWindow)
     }
   }
 
