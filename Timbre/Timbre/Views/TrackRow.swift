@@ -279,7 +279,7 @@ private struct HoverArtworkPlayButton: View {
   }
 }
 
-private struct HoverLinkButton: View {
+@MainActor struct HoverLinkButton: View {
   let label: String
   let font: Font
   let baseColor: Color

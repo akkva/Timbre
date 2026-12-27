@@ -667,6 +667,10 @@ struct AlbumsView: View {
             availableWidth: availableWidth,
             centered: true,
             showsArtistSubtitle: true,
+            cursorSyncToken: lastHandledCurrentPageSearchTrigger,
+            onSelectArtist: { artist in
+              navigation.navigateToArtist(artist)
+            },
             isSelecting: isSelecting,
             selectedAlbumIDs: validSelectedAlbumIDs,
             onToggleAlbumSelection: { album in
@@ -907,7 +911,9 @@ struct AlbumGrid: View {
   var availableWidth: CGFloat? = nil
   var centered: Bool = false
   var showsArtistSubtitle: Bool = false
+  var cursorSyncToken: Int = 0
   var onSelectAlbum: ((LibraryStore.Album) -> Void)? = nil
+  var onSelectArtist: ((String) -> Void)? = nil
   var isSelecting: Bool = false
   var selectedAlbumIDs: Set<String> = []
   var onToggleAlbumSelection: ((LibraryStore.Album) -> Void)? = nil
@@ -947,7 +953,9 @@ struct AlbumGrid: View {
           artworkSize: fixedCardWidth,
           cornerRadius: 8,
           showsArtistSubtitle: showsArtistSubtitle,
+          cursorSyncToken: cursorSyncToken,
           onSelectAlbum: onSelectAlbum,
+          onSelectArtist: onSelectArtist,
           isSelecting: isSelecting,
           isSelected: selectedAlbumIDs.contains(album.id),
           onToggleSelection: {
@@ -1010,12 +1018,150 @@ private enum AlbumCardShadow {
   static let y: CGFloat = 0
 }
 
+private struct AlbumHoverLinkButton: View {
+  let label: String
+  let font: Font
+  let baseColor: Color
+  let hoverColor: Color
+  var lineLimit: Int = 1
+  var truncationMode: Text.TruncationMode = .tail
+  var syncToken: Int = 0
+  let action: () -> Void
+
+  @State private var isHovered = false
+
+  var body: some View {
+    Button(action: action) {
+      Text(label)
+        .font(font)
+        .foregroundStyle(isHovered ? hoverColor : baseColor)
+        .lineLimit(lineLimit)
+        .truncationMode(truncationMode)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .background {
+      AlbumCardTrackingCursorRectView(
+        cursor: .pointingHand,
+        syncToken: syncToken,
+        onHoverChange: { hovering in
+          isHovered = hovering
+        }
+      )
+      .allowsHitTesting(false)
+    }
+    .onDisappear {
+      isHovered = false
+    }
+  }
+}
+
+private struct AlbumCardTrackingCursorRectView: NSViewRepresentable {
+  let cursor: NSCursor
+  let syncToken: Int
+  let onHoverChange: (Bool) -> Void
+
+  func makeNSView(context: Context) -> AlbumCardCursorTrackingNSView {
+    let view = AlbumCardCursorTrackingNSView()
+    view.cursor = cursor
+    view.lastSyncToken = syncToken
+    view.onHoverChange = onHoverChange
+    return view
+  }
+
+  func updateNSView(_ nsView: AlbumCardCursorTrackingNSView, context: Context) {
+    let tokenChanged = nsView.lastSyncToken != syncToken
+    nsView.cursor = cursor
+    nsView.lastSyncToken = syncToken
+    nsView.onHoverChange = onHoverChange
+    if tokenChanged {
+      nsView.resyncCursorIfNeeded()
+    }
+  }
+}
+
+private final class AlbumCardCursorTrackingNSView: NSView {
+  var cursor: NSCursor = .pointingHand
+  var lastSyncToken: Int = 0
+  var onHoverChange: ((Bool) -> Void)?
+  private var trackingArea: NSTrackingArea?
+  private var isMouseInside = false
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let trackingArea {
+      removeTrackingArea(trackingArea)
+    }
+    let options: NSTrackingArea.Options = [
+      .mouseEnteredAndExited,
+      .cursorUpdate,
+      .activeInKeyWindow,
+      .inVisibleRect,
+    ]
+    let area = NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil)
+    addTrackingArea(area)
+    trackingArea = area
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    guard !bounds.isEmpty else { return }
+    addCursorRect(bounds, cursor: cursor)
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    guard !isMouseInside else { return }
+    isMouseInside = true
+    onHoverChange?(true)
+    cursor.set()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    guard isMouseInside else { return }
+    isMouseInside = false
+    onHoverChange?(false)
+  }
+
+  override func cursorUpdate(with event: NSEvent) {
+    if isPointerInsideBounds() {
+      isMouseInside = true
+      onHoverChange?(true)
+      cursor.set()
+    } else {
+      super.cursorUpdate(with: event)
+    }
+  }
+
+  func resyncCursorIfNeeded() {
+    guard let window, window.isKeyWindow else { return }
+    let inside = isPointerInsideBounds()
+    if inside != isMouseInside {
+      isMouseInside = inside
+      onHoverChange?(inside)
+    }
+    if inside {
+      window.invalidateCursorRects(for: self)
+      cursor.set()
+    }
+  }
+
+  private func isPointerInsideBounds() -> Bool {
+    guard let window, !bounds.isEmpty else { return false }
+    let screenPoint = NSEvent.mouseLocation
+    let windowPoint = window.convertPoint(fromScreen: screenPoint)
+    let localPoint = convert(windowPoint, from: nil)
+    return visibleRect.contains(localPoint)
+  }
+}
+
 private struct AlbumGridCard: View {
   let album: LibraryStore.Album
   var artworkSize: CGFloat? = nil
   var cornerRadius: CGFloat = 8
   var showsArtistSubtitle: Bool = false
+  var cursorSyncToken: Int = 0
   var onSelectAlbum: ((LibraryStore.Album) -> Void)? = nil
+  var onSelectArtist: ((String) -> Void)? = nil
   var isSelecting: Bool = false
   var isSelected: Bool = false
   var onToggleSelection: (() -> Void)? = nil
@@ -1080,10 +1226,22 @@ private struct AlbumGridCard: View {
       Text(L10n.displayAlbum(album.title))
         .font(.subheadline.weight(.medium))
         .lineLimit(1)
-      Text(subtitleText)
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
+      if showsArtistSubtitle, !isSelecting, let onSelectArtist, !album.artist.isEmpty {
+        AlbumHoverLinkButton(
+          label: subtitleText,
+          font: .footnote,
+          baseColor: Color(nsColor: .secondaryLabelColor),
+          hoverColor: .primary,
+          lineLimit: 1,
+          syncToken: cursorSyncToken,
+          action: { onSelectArtist(album.artist) }
+        )
+      } else {
+        Text(subtitleText)
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .contentShape(Rectangle())
@@ -1380,6 +1538,79 @@ struct ArtistAvatarView: View {
   }
 }
 
+
+private enum DetailHeaderCollapse {
+  static func progress(scrollOffset: CGFloat, start: CGFloat = 60, end: CGFloat = 190) -> CGFloat {
+    guard scrollOffset.isFinite, scrollOffset > start else { return 0 }
+    return min(1, (scrollOffset - start) / max(1, end - start))
+  }
+}
+
+private struct StickyDetailHeader<Accessory: View>: View {
+  let title: String
+  let subtitle: String
+  let artworkKey: String?
+  let isArtistAvatar: Bool
+  let artistNameForAvatar: String
+  let trackIDs: [String]
+  let queueName: String
+  let progress: CGFloat
+  var showsTitle: Bool = true
+  var showsPlaybackControls: Bool = true
+  @ViewBuilder let accessory: () -> Accessory
+
+  private var avatarSize: CGFloat {
+    36 - 8 * progress
+  }
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 10) {
+        if isArtistAvatar {
+          ArtistAvatarView(
+            artist: artistNameForAvatar,
+            artworkKey: artworkKey,
+            size: avatarSize
+          )
+        } else {
+          ArtworkView(artworkKey: artworkKey, size: avatarSize, cornerRadius: 5)
+        }
+
+        VStack(alignment: .leading, spacing: 1) {
+          if showsTitle {
+            Text(title)
+              .font(.system(size: 15.5 - 1.5 * progress, weight: .semibold))
+              .lineLimit(1)
+          }
+          Text(subtitle)
+            .font(showsTitle ? .caption : .subheadline.weight(.medium))
+            .foregroundStyle(showsTitle ? .secondary : .primary)
+            .lineLimit(1)
+        }
+
+        Spacer(minLength: 8)
+
+        if showsPlaybackControls {
+          UnifiedPlayShuffleCapsuleRow(
+            ids: trackIDs,
+            queueName: queueName,
+            alignment: .trailing
+          )
+          .fixedSize()
+          .scaleEffect(1 - 0.1 * progress, anchor: .trailing)
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.vertical, 8)
+
+      accessory()
+
+      Divider().opacity(0.6)
+    }
+    .background(.bar)
+  }
+}
+
 struct AlbumDetailView: View {
   private static let rowInsets = EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
   private static let fullBleedRowInsets = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
@@ -1403,6 +1634,7 @@ struct AlbumDetailView: View {
   @State private var availableWidth: CGFloat = 0
   @State private var topSafeAreaInset: CGFloat = 0
   @State private var scrollOffset: CGFloat = 0
+  @State private var cursorSyncToken: Int = 0
 
   private var usesWideHero: Bool {
     AppLayout.usesWideDetailHero(forWidth: availableWidth)
@@ -1441,6 +1673,8 @@ struct AlbumDetailView: View {
       usesWideHero: usesWideHero,
       topSafeAreaInset: topSafeAreaInset
     )
+    let albumCollapse = DetailHeaderCollapse.progress(scrollOffset: scrollOffset)
+    let showAlbumStickyHeader = scrollOffset > (usesWideHero ? 110 : 190)
     let footerText = albumLabelAndCopyrightText(for: album)
     let showsFooterInfo = footerText != nil && !tracks.isEmpty
 
@@ -1465,6 +1699,7 @@ struct AlbumDetailView: View {
 
       List {
         heroHeader(album: album, tracks: tracks, totalDuration: totalDuration, queueName: queueName)
+          .opacity(Double(max(0, min(1, 1 - albumCollapse * 1.35))))
           .listRowSeparator(.hidden)
           .listRowInsets(EdgeInsets())
           .listRowBackground(Color.clear)
@@ -1473,6 +1708,7 @@ struct AlbumDetailView: View {
           UnifiedPlayShuffleCapsuleRow(
             ids: album.trackIDs, queueName: queueName, alignment: .center
           )
+          .opacity(showAlbumStickyHeader ? 0 : 1)
           .frame(maxWidth: .infinity, alignment: .center)
           .padding(.horizontal, Self.rowInsets.leading)
           .padding(.top, 2)
@@ -1483,23 +1719,20 @@ struct AlbumDetailView: View {
         }
 
         let trackDividerIndent: CGFloat = isSelecting ? 78 : 48
+        let lastIndex = tracks.count - 1
         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-          let isSelected = selectedTrackIDs.contains(track.id)
-          let displayNumber = track.trackNumber ?? (index + 1)
-          let isLastTrack = index == tracks.count - 1
-          let showRowDivider = !isLastTrack
-          let rowDividerIndent: CGFloat = trackDividerIndent
-
+          let isLastTrack: Bool = index == lastIndex
+          let bottomPad: CGFloat = (isLastTrack && !showsFooterInfo) ? 16 : 0
           AlbumNarrowTrackRowView(
-            trackNumber: displayNumber,
+            trackNumber: track.trackNumber ?? (index + 1),
             track: track,
             rowInsets: Self.rowInsets,
-            isSelected: isSelected,
+            isSelected: selectedTrackIDs.contains(track.id),
             isSelecting: isSelecting,
             isAvailable: library.isAvailable(track),
             accentColor: themeManager.accentColor,
-            showDivider: showRowDivider,
-            dividerIndent: rowDividerIndent,
+            showDivider: !isLastTrack,
+            dividerIndent: trackDividerIndent,
             onSelect: {
               if isSelecting {
                 if selectedTrackIDs.contains(track.id) {
@@ -1515,7 +1748,7 @@ struct AlbumDetailView: View {
           .listRowSeparator(.hidden)
           .listRowInsets(Self.fullBleedRowInsets)
           .listRowBackground(Color.clear)
-          .padding(.bottom, (isLastTrack && !showsFooterInfo) ? 16 : 0)
+          .padding(.bottom, bottomPad)
         }
 
         if let footerText, showsFooterInfo {
@@ -1541,7 +1774,29 @@ struct AlbumDetailView: View {
         availableWidth = $0
       }
       .modifier(DetailScrollOffsetModifier(scrollOffset: $scrollOffset))
+      .onChange(of: scrollOffset) { _, _ in
+        cursorSyncToken += 1
+      }
       .scrollContentBackground(.hidden)
+
+      let albumMetadata = "\(L10n.songCount(tracks.count)) · \(formatTime(totalDuration))"
+      StickyDetailHeader(
+        title: L10n.displayAlbum(album.title),
+        subtitle: "\(L10n.displayArtist(album.artist)) · \(albumMetadata)",
+        artworkKey: album.artworkKey,
+        isArtistAvatar: false,
+        artistNameForAvatar: album.artist,
+        trackIDs: album.trackIDs,
+        queueName: queueName,
+        progress: albumCollapse,
+        showsPlaybackControls: false
+      ) {
+        EmptyView()
+      }
+      .opacity(showAlbumStickyHeader ? 1 : 0)
+      .offset(y: showAlbumStickyHeader ? 0 : -12)
+      .allowsHitTesting(showAlbumStickyHeader)
+      .animation(.snappy(duration: 0.2), value: showAlbumStickyHeader)
     }
     .onGeometryChange(for: CGFloat.self) {
       $0.safeAreaInsets.top
@@ -1652,6 +1907,40 @@ struct AlbumDetailView: View {
     }
     .toolbar {
       ToolbarItemGroup(placement: .automatic) {
+        if showAlbumStickyHeader && !album.trackIDs.isEmpty {
+          let isPlayingAlbum = NamedQueuePlaybackHelper.isPlayingQueue(
+            player: player,
+            ids: album.trackIDs,
+            queueName: queueName
+          )
+          Button {
+            NamedQueuePlaybackHelper.togglePlayPauseOrStart(
+              player: player,
+              ids: album.trackIDs,
+              queueName: queueName
+            )
+          } label: {
+            Label(
+              L10n.tr(isPlayingAlbum ? "Pause" : "Play"),
+              systemImage: isPlayingAlbum ? "pause.fill" : "play.fill"
+            )
+          }
+          .help(L10n.tr(isPlayingAlbum ? "Pause" : "Play"))
+
+          Button {
+            let start = Int.random(in: 0..<max(album.trackIDs.count, 1))
+            player.playInNamedQueue(
+              album.trackIDs,
+              name: queueName,
+              startAt: start,
+              shuffle: true
+            )
+          } label: {
+            Label(L10n.tr("Shuffle"), systemImage: "shuffle")
+          }
+          .help(L10n.tr("Shuffle"))
+        }
+
         if !selectableIDs.isEmpty {
           if isSelecting {
             toolbarButton(
@@ -1899,11 +2188,19 @@ private struct AlbumNarrowTrackRowView: View {
 
 enum ArtistSortField: String, CaseIterable, Identifiable {
   case name = "Name"
+  case albumCount = "Album Count"
+  case songCount = "Song Count"
 
   var id: String { rawValue }
 
   @MainActor
-  var localizedTitle: String { L10n.tr(rawValue) }
+  var localizedTitle: String {
+    switch self {
+    case .name: return L10n.tr("Name")
+    case .albumCount: return L10n.tr("Albums")
+    case .songCount: return L10n.tr("Songs")
+    }
+  }
 }
 
 enum SortDirection: String, CaseIterable {
@@ -1924,7 +2221,7 @@ private enum ArtistSorter {
   ) -> [ArtistSummary] {
     let isDescending = direction == .descending
 
-    return items.sorted { lhs, rhs in
+    let areInIncreasingOrder: (ArtistSummary, ArtistSummary) -> Bool = { lhs, rhs in
       switch field {
       case .name:
         let cmp = lhs.displayName.localizedStandardCompare(rhs.displayName)
@@ -1933,8 +2230,25 @@ private enum ArtistSorter {
         }
         let rawCmp = lhs.artist.localizedStandardCompare(rhs.artist)
         return isDescending ? (rawCmp == .orderedDescending) : (rawCmp == .orderedAscending)
+      case .albumCount:
+        if lhs.albumCount != rhs.albumCount {
+          return isDescending ? (lhs.albumCount > rhs.albumCount) : (lhs.albumCount < rhs.albumCount)
+        }
+        if lhs.trackCount != rhs.trackCount {
+          return isDescending ? (lhs.trackCount > rhs.trackCount) : (lhs.trackCount < rhs.trackCount)
+        }
+        return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
+      case .songCount:
+        if lhs.trackCount != rhs.trackCount {
+          return isDescending ? (lhs.trackCount > rhs.trackCount) : (lhs.trackCount < rhs.trackCount)
+        }
+        if lhs.albumCount != rhs.albumCount {
+          return isDescending ? (lhs.albumCount > rhs.albumCount) : (lhs.albumCount < rhs.albumCount)
+        }
+        return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
       }
     }
+    return items.sorted(by: areInIncreasingOrder)
   }
 }
 
@@ -2467,7 +2781,7 @@ struct ArtistsView: View {
         ToolbarItem(placement: .primaryAction) {
           SortDropdownMenu(
             title: L10n.tr("Sort"),
-            options: [ArtistSortField](),
+            options: ArtistSortField.allCases,
             optionTitle: { $0.localizedTitle },
             selection: $sortField,
             direction: $sortDirection,
@@ -2717,6 +3031,61 @@ private struct ArtistDetailSnapshot: Equatable {
   }
 }
 
+private enum ArtistDetailTab: String, CaseIterable {
+  case songs
+  case albums
+
+  var title: String {
+    switch self {
+    case .songs: return L10n.tr("Songs")
+    case .albums: return L10n.tr("Albums")
+    }
+  }
+}
+
+private enum ArtistSongSortField: String, CaseIterable, Identifiable {
+  case title = "Title"
+  case album = "Album"
+
+  var id: String { rawValue }
+
+  @MainActor
+  var localizedTitle: String { L10n.tr(rawValue) }
+}
+
+private struct ArtistDetailTabBar: View {
+  @Binding var selection: ArtistDetailTab
+  let accentColor: Color
+  let hasAlbums: Bool
+
+  var body: some View {
+    HStack(spacing: 24) {
+      ForEach(ArtistDetailTab.allCases, id: \.self) { tab in
+        if tab == .albums && !hasAlbums {
+          EmptyView()
+        } else {
+          let isSelected = selection == tab
+          Button {
+            selection = tab
+          } label: {
+            VStack(spacing: 6) {
+              Text(tab.title)
+                .font(.headline.weight(isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? .primary : .secondary)
+              Capsule()
+                .fill(isSelected ? accentColor : Color.clear)
+                .frame(height: 2.5)
+            }
+            .fixedSize(horizontal: true, vertical: false)
+          }
+          .buttonStyle(.plain)
+        }
+      }
+      Spacer(minLength: 0)
+    }
+  }
+}
+
 struct ArtistDetailView: View {
   private static let rowInsets = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
   private static let fullBleedRowInsets = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
@@ -2727,11 +3096,19 @@ struct ArtistDetailView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.themeManager) private var themeManager
   @AppStorage("artistDetailAlbumSortDescending") private var sortAlbumsDescending: Bool = true
+  @AppStorage("artistDetailSongSortField") private var songSortField: ArtistSongSortField = .title
+  @AppStorage("artistDetailSongSortDirection") private var songSortDirection: SortDirection = .ascending
   @State private var availableWidth: CGFloat = 0
   @State private var topSafeAreaInset: CGFloat = 0
   @State private var scrollOffset: CGFloat = 0
+  @State private var cursorSyncToken: Int = 0
   @State private var selectedAlbum: LibraryStore.Album?
   @State private var snapshot: ArtistDetailSnapshot?
+  @State private var selectedTab: ArtistDetailTab = .songs
+  @State private var tabScrollOffsets: [ArtistDetailTab: CGFloat] = [:]
+  @State private var lockedStickyWhenSwitchingTab: Bool = false
+  @State private var tabSwitchCollapseOffset: CGFloat? = nil
+  @State private var isRestoringTabScroll: Bool = false
 
   private var usesFixedCardSize: Bool {
     StableCardGridLayout.usesFixedCardSize(
@@ -2756,8 +3133,39 @@ struct ArtistDetailView: View {
     }
   }
 
+  private func sortedArtistTracks(from tracks: [Track]) -> [Track] {
+    let isDescending = songSortDirection == .descending
+    return tracks.sorted { lhs, rhs in
+      let cmp: ComparisonResult
+      switch songSortField {
+      case .title:
+        cmp = lhs.title.localizedStandardCompare(rhs.title)
+        if cmp == .orderedSame {
+          let albumCmp = L10n.displayAlbum(lhs.album).localizedStandardCompare(
+            L10n.displayAlbum(rhs.album)
+          )
+          if albumCmp != .orderedSame {
+            return isDescending ? (albumCmp == .orderedDescending) : (albumCmp == .orderedAscending)
+          }
+          return (lhs.trackNumber ?? Int.max) < (rhs.trackNumber ?? Int.max)
+        }
+      case .album:
+        cmp = L10n.displayAlbum(lhs.album).localizedStandardCompare(
+          L10n.displayAlbum(rhs.album)
+        )
+        if cmp == .orderedSame {
+          let t0 = lhs.trackNumber ?? Int.max
+          let t1 = rhs.trackNumber ?? Int.max
+          if t0 != t1 { return t0 < t1 }
+          return lhs.title.localizedStandardCompare(rhs.title) == .orderedAscending
+        }
+      }
+      return isDescending ? (cmp == .orderedDescending) : (cmp == .orderedAscending)
+    }
+  }
+
   private func buildSnapshot() -> ArtistDetailSnapshot {
-    let tracks = library.tracks(byArtist: artist)
+    let tracks = sortedArtistTracks(from: library.tracks(byArtist: artist))
     let albums = sortedArtistAlbums(from: library.albums(byArtist: artist))
     let trackIDs = tracks.map(\.id)
     let totalDuration = tracks.reduce(0) { $0 + $1.duration }
@@ -2782,6 +3190,20 @@ struct ArtistDetailView: View {
       metadataText: metadata,
       queueName: "Artist: \(artist)"
     )
+  }
+
+  private func resolvedAlbum(for track: Track) -> LibraryStore.Album? {
+    if let exact = library.albums.first(where: {
+      $0.title == track.album && ($0.artist == track.albumArtist || $0.artist == track.artist)
+    }) {
+      return exact
+    }
+    if let containing = library.albums.first(where: {
+      $0.title == track.album && $0.trackIDs.contains(track.id)
+    }) {
+      return containing
+    }
+    return library.albums.first(where: { $0.title == track.album })
   }
 
   private func refreshSnapshotIfNeeded() {
@@ -2824,8 +3246,65 @@ struct ArtistDetailView: View {
     .accessibilityLabel(title)
   }
 
+  private var songSortMenu: some View {
+    let title = L10n.tr("Sort Songs")
+    return Menu {
+      ForEach(ArtistSongSortField.allCases) { field in
+        Toggle(
+          field.localizedTitle,
+          isOn: Binding(
+            get: { songSortField == field },
+            set: { isOn in
+              if isOn {
+                songSortField = field
+              }
+            }
+          )
+        )
+      }
+
+      Divider()
+
+      Toggle(
+        L10n.tr("Ascending"),
+        isOn: Binding(
+          get: { songSortDirection == .ascending },
+          set: { isOn in
+            if isOn {
+              songSortDirection = .ascending
+            }
+          }
+        )
+      )
+
+      Toggle(
+        L10n.tr("Descending"),
+        isOn: Binding(
+          get: { songSortDirection == .descending },
+          set: { isOn in
+            if isOn {
+              songSortDirection = .descending
+            }
+          }
+        )
+      )
+    } label: {
+      Image(systemName: "arrow.up.arrow.down")
+    }
+    .help(title)
+    .accessibilityLabel(title)
+  }
+
   var body: some View {
     let currentSnapshot = snapshot ?? ArtistDetailSnapshot.empty(for: artist)
+    let stickyThreshold: CGFloat = usesWideHero ? 95 : 165
+    let isTabLockedSticky = lockedStickyWhenSwitchingTab
+    let effectiveCollapseOffset: CGFloat =
+      isTabLockedSticky
+      ? max(scrollOffset, tabSwitchCollapseOffset ?? (stickyThreshold + 130))
+      : scrollOffset
+    let artistCollapse = DetailHeaderCollapse.progress(scrollOffset: effectiveCollapseOffset)
+    let showArtistStickyHeader = scrollOffset > stickyThreshold || isTabLockedSticky
     let backdropHeight = HeroHeaderBackdropLayout.backdropHeight(
       for: .artist,
       usesWideHero: usesWideHero,
@@ -2851,34 +3330,56 @@ struct ArtistDetailView: View {
       )
       .ignoresSafeArea(.container, edges: .top)
 
-      List {
-        heroHeader(
-          artworkKey: currentSnapshot.artworkKey,
-          metadataText: currentSnapshot.metadataText,
-          trackIDs: currentSnapshot.trackIDs,
-          queueName: currentSnapshot.queueName
-        )
-        .listRowSeparator(.hidden)
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
+      ScrollViewReader { scrollProxy in
+        List {
+          Color.clear
+            .frame(height: 0)
+            .id("artist-detail-top-anchor")
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
 
-        if !usesWideHero {
-          UnifiedPlayShuffleCapsuleRow(
-            ids: currentSnapshot.trackIDs,
-            queueName: currentSnapshot.queueName,
-            alignment: .center
+          heroHeader(
+            artworkKey: currentSnapshot.artworkKey,
+            metadataText: currentSnapshot.metadataText,
+            trackIDs: currentSnapshot.trackIDs,
+            queueName: currentSnapshot.queueName
           )
-          .frame(maxWidth: .infinity, alignment: .center)
-          .padding(.horizontal, Self.rowInsets.leading)
-          .padding(.top, 2)
-          .padding(.bottom, 12)
+          .opacity(showArtistStickyHeader ? 0 : Double(max(0, min(1, 1 - artistCollapse * 1.35))))
           .listRowSeparator(.hidden)
           .listRowInsets(EdgeInsets())
           .listRowBackground(Color.clear)
-        }
 
-        if !currentSnapshot.albums.isEmpty {
-          Section {
+          if !usesWideHero {
+            UnifiedPlayShuffleCapsuleRow(
+              ids: currentSnapshot.trackIDs,
+              queueName: currentSnapshot.queueName,
+              alignment: .center
+            )
+            .opacity(showArtistStickyHeader ? 0 : 1)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.horizontal, Self.rowInsets.leading)
+            .padding(.top, 2)
+            .padding(.bottom, 12)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+          }
+
+          ArtistDetailTabBar(
+            selection: $selectedTab,
+            accentColor: themeManager.accentColor,
+            hasAlbums: !currentSnapshot.albums.isEmpty
+          )
+          .id("artist-detail-tab-anchor")
+          .padding(.horizontal, Self.rowInsets.leading)
+          .padding(.top, 4)
+          .padding(.bottom, 8)
+          .listRowSeparator(.hidden)
+          .listRowInsets(EdgeInsets())
+          .listRowBackground(Color.clear)
+
+          if selectedTab == .albums && !currentSnapshot.albums.isEmpty {
             AlbumGrid(
               albums: currentSnapshot.albums,
               availableWidth: availableWidth,
@@ -2888,46 +3389,80 @@ struct ArtistDetailView: View {
               }
             )
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, showArtistStickyHeader ? 44 : 0)
             .listRowSeparator(.hidden)
             .listRowInsets(
               EdgeInsets(
-                top: 4, leading: Self.rowInsets.leading, bottom: 8,
+                top: 4, leading: Self.rowInsets.leading, bottom: 16,
                 trailing: Self.rowInsets.trailing)
             )
             .listRowBackground(Color.clear)
-          } header: {
-            Text(L10n.tr("Albums"))
-              .font(.headline)
-              .foregroundStyle(.secondary)
-              .padding(.leading, Self.rowInsets.leading - 12)
+          } else {
+            ForEach(Array(currentSnapshot.trackItems.enumerated()), id: \.element.id) { index, item in
+              let resolved = resolvedAlbum(for: item.track)
+              ArtistDetailTrackRowView(
+                track: item.track,
+                subtitle: item.subtitle,
+                rowInsets: Self.rowInsets,
+                isAvailable: library.isAvailable(item.track),
+                showDivider: index < currentSnapshot.trackItems.count - 1,
+                cursorSyncToken: cursorSyncToken,
+                onAlbumTap: resolved.map { album in
+                  { selectedAlbum = album }
+                },
+                onSelect: {
+                  player.playInNamedQueue(
+                    currentSnapshot.trackIDs,
+                    name: currentSnapshot.queueName,
+                    startAt: index
+                  )
+                }
+              )
+              .id("artist-track-\(item.id)")
+              .listRowSeparator(.hidden)
+              .listRowInsets(Self.fullBleedRowInsets)
+              .listRowBackground(Color.clear)
+            }
           }
         }
-
-        Section {
-          ForEach(Array(currentSnapshot.trackItems.enumerated()), id: \.element.id) { index, item in
-            ArtistDetailTrackRowView(
-              track: item.track,
-              subtitle: item.subtitle,
-              rowInsets: Self.rowInsets,
-              isAvailable: library.isAvailable(item.track),
-              showDivider: index < currentSnapshot.trackItems.count - 1,
-              onSelect: {
-                player.playInNamedQueue(
-                  currentSnapshot.trackIDs,
-                  name: currentSnapshot.queueName,
-                  startAt: index
-                )
-              }
+        .onChange(of: selectedTab) { previousTab, nextTab in
+          tabScrollOffsets[previousTab] = scrollOffset
+          let wasSticky = scrollOffset > stickyThreshold || lockedStickyWhenSwitchingTab
+          if wasSticky {
+            lockedStickyWhenSwitchingTab = true
+            tabSwitchCollapseOffset = max(
+              scrollOffset,
+              tabSwitchCollapseOffset ?? (stickyThreshold + 130)
             )
-            .listRowSeparator(.hidden)
-            .listRowInsets(Self.fullBleedRowInsets)
-            .listRowBackground(Color.clear)
           }
-        } header: {
-          Text(L10n.tr("Songs"))
-            .font(.headline)
-            .foregroundStyle(.secondary)
-            .padding(.leading, Self.rowInsets.leading - 12)
+
+          let savedOffset = tabScrollOffsets[nextTab] ?? 0
+          isRestoringTabScroll = true
+          DispatchQueue.main.async {
+            if savedOffset > stickyThreshold {
+              if nextTab == .songs, let firstTrack = currentSnapshot.trackItems.first {
+                let approxRowHeight: CGFloat = 56
+                let rowIndex = min(
+                  max(0, Int((savedOffset - stickyThreshold) / approxRowHeight)),
+                  max(0, currentSnapshot.trackItems.count - 1)
+                )
+                let targetID =
+                  rowIndex < currentSnapshot.trackItems.count
+                  ? "artist-track-\(currentSnapshot.trackItems[rowIndex].id)"
+                  : "artist-track-\(firstTrack.id)"
+                scrollProxy.scrollTo(targetID, anchor: .top)
+              } else {
+                scrollProxy.scrollTo("artist-detail-tab-anchor", anchor: .top)
+              }
+            } else if wasSticky {
+              scrollProxy.scrollTo("artist-detail-tab-anchor", anchor: .top)
+            } else {
+              scrollProxy.scrollTo("artist-detail-top-anchor", anchor: .top)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+              isRestoringTabScroll = false
+            }
+          }
         }
       }
       .onGeometryChange(for: CGFloat.self) { proxy in
@@ -2951,6 +3486,36 @@ struct ArtistDetailView: View {
       .listStyle(.plain)
       .hiddenScrollBackgroundIfThemed(themeManager)
       .scrollContentBackground(.hidden)
+
+      StickyDetailHeader(
+        title: L10n.displayArtist(artist),
+        subtitle: currentSnapshot.metadataText,
+        artworkKey: currentSnapshot.artworkKey,
+        isArtistAvatar: true,
+        artistNameForAvatar: artist,
+        trackIDs: currentSnapshot.trackIDs,
+        queueName: currentSnapshot.queueName,
+        progress: artistCollapse,
+        showsTitle: false,
+        showsPlaybackControls: false
+      ) {
+        ArtistDetailTabBar(
+          selection: $selectedTab,
+          accentColor: themeManager.accentColor,
+          hasAlbums: !currentSnapshot.albums.isEmpty
+        )
+        .padding(.horizontal, Self.rowInsets.leading)
+        .padding(.bottom, 6)
+      }
+      .transaction { tx in
+        if isTabLockedSticky {
+          tx.animation = nil
+        }
+      }
+      .opacity(showArtistStickyHeader ? 1 : 0)
+      .offset(y: showArtistStickyHeader ? 0 : -12)
+      .allowsHitTesting(showArtistStickyHeader)
+      .animation(isTabLockedSticky ? nil : .snappy(duration: 0.2), value: showArtistStickyHeader)
     }
     .safeAreaInset(edge: .bottom, spacing: 0) {
       Color.clear
@@ -2962,9 +3527,27 @@ struct ArtistDetailView: View {
     }
     .onChange(of: artist) { _, _ in
       snapshot = nil
+      tabScrollOffsets.removeAll()
+      lockedStickyWhenSwitchingTab = false
+      tabSwitchCollapseOffset = nil
+      isRestoringTabScroll = false
       refreshSnapshotIfNeeded()
     }
+    .onChange(of: scrollOffset) { oldOffset, newOffset in
+      guard !isRestoringTabScroll else { return }
+      tabScrollOffsets[selectedTab] = newOffset
+      if newOffset <= 4, oldOffset > newOffset, oldOffset < 60 {
+        lockedStickyWhenSwitchingTab = false
+        tabSwitchCollapseOffset = nil
+      }
+    }
     .onChange(of: sortAlbumsDescending) { _, _ in
+      refreshSnapshotIfNeeded()
+    }
+    .onChange(of: songSortField) { _, _ in
+      refreshSnapshotIfNeeded()
+    }
+    .onChange(of: songSortDirection) { _, _ in
       refreshSnapshotIfNeeded()
     }
     .onChange(of: library.albums) { _, _ in
@@ -2982,8 +3565,46 @@ struct ArtistDetailView: View {
     .modifier(AlbumsInlineNavTitleModifier())
     .toolbar {
       ToolbarItemGroup(placement: .automatic) {
-        if !currentSnapshot.albums.isEmpty {
-          albumSortMenu
+        if showArtistStickyHeader && !currentSnapshot.trackIDs.isEmpty {
+          let isPlayingArtist = NamedQueuePlaybackHelper.isPlayingQueue(
+            player: player,
+            ids: currentSnapshot.trackIDs,
+            queueName: currentSnapshot.queueName
+          )
+          Button {
+            NamedQueuePlaybackHelper.togglePlayPauseOrStart(
+              player: player,
+              ids: currentSnapshot.trackIDs,
+              queueName: currentSnapshot.queueName
+            )
+          } label: {
+            Label(
+              L10n.tr(isPlayingArtist ? "Pause" : "Play"),
+              systemImage: isPlayingArtist ? "pause.fill" : "play.fill"
+            )
+          }
+          .help(L10n.tr(isPlayingArtist ? "Pause" : "Play"))
+
+          Button {
+            let start = Int.random(in: 0..<max(currentSnapshot.trackIDs.count, 1))
+            player.playInNamedQueue(
+              currentSnapshot.trackIDs,
+              name: currentSnapshot.queueName,
+              startAt: start,
+              shuffle: true
+            )
+          } label: {
+            Label(L10n.tr("Shuffle"), systemImage: "shuffle")
+          }
+          .help(L10n.tr("Shuffle"))
+        }
+
+        if selectedTab == .albums {
+          if !currentSnapshot.albums.isEmpty {
+            albumSortMenu
+          }
+        } else if !currentSnapshot.trackItems.isEmpty {
+          songSortMenu
         }
         Menu(L10n.tr("More"), systemImage: "ellipsis.circle") {
           TrackMenuItems(ids: currentSnapshot.trackIDs)
@@ -3051,19 +3672,122 @@ private struct ArtistDetailTrackRowView: View {
   let rowInsets: EdgeInsets
   let isAvailable: Bool
   let showDivider: Bool
+  var cursorSyncToken: Int = 0
+  var onAlbumTap: (() -> Void)? = nil
   let onSelect: () -> Void
 
+  @Environment(PlayerController.self) private var player
+  @Environment(\.themeManager) private var themeManager
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var isHovered = false
+  @State private var isArtworkHovered = false
+
+  private var formattedDuration: String {
+    let totalSeconds = max(0, Int(track.duration.rounded()))
+    let minutes = totalSeconds / 60
+    let seconds = totalSeconds % 60
+    return String(format: "%d:%02d", minutes, seconds)
+  }
 
   var body: some View {
-    Button(action: onSelect) {
-      TrackRow(track: track, subtitle: subtitle)
-        .padding(rowInsets)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+    let isCurrent = player.currentTrack?.id == track.id
+    let showPlayingAnimation = isCurrent && player.isPlaying
+    let activeTint = themeManager.accentColor
+    let shape = RoundedRectangle(cornerRadius: 4.4, style: .continuous)
+
+    let artworkContent = ArtworkView(artworkKey: track.artworkKey, size: 44)
+      .frame(width: 44, height: 44)
+      .opacity(isAvailable ? 1.0 : 0.45)
+      .overlay {
+        if isAvailable && isArtworkHovered {
+          ZStack {
+            Color.black.opacity(0.45)
+            Image(systemName: showPlayingAnimation ? "pause.fill" : "play.fill")
+              .font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(.white)
+          }
+          .clipShape(shape)
+        }
+      }
+      .clipShape(shape)
+      .contentShape(shape)
+
+    HStack(spacing: 12) {
+      Group {
+        if isAvailable {
+          Button {
+            if isCurrent {
+              player.togglePlayPause()
+            } else {
+              onSelect()
+            }
+          } label: {
+            artworkContent
+          }
+          .buttonStyle(.plain)
+          .help(showPlayingAnimation ? L10n.tr("Pause") : L10n.tr("Play"))
+          .accessibilityLabel(showPlayingAnimation ? L10n.tr("Pause") : L10n.tr("Play"))
+        } else {
+          artworkContent
+        }
+      }
+      .frame(width: 44, height: 44)
+      .onHover { hovering in
+        guard isAvailable else {
+          isArtworkHovered = false
+          return
+        }
+        withAnimation(.easeOut(duration: 0.12)) {
+          isArtworkHovered = hovering
+        }
+      }
+      .onDisappear {
+        isArtworkHovered = false
+      }
+
+      VStack(alignment: .leading, spacing: 2) {
+        Text(track.title)
+          .foregroundStyle(isCurrent ? activeTint : .primary)
+          .lineLimit(1)
+
+        if let onAlbumTap, !track.album.isEmpty {
+          AlbumHoverLinkButton(
+            label: subtitle,
+            font: .subheadline,
+            baseColor: Color(nsColor: .secondaryLabelColor),
+            hoverColor: .primary,
+            lineLimit: 1,
+            syncToken: cursorSyncToken,
+            action: onAlbumTap
+          )
+          .buttonStyle(.borderless)
+        } else {
+          Text(subtitle)
+            .font(.subheadline)
+            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            .lineLimit(1)
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+
+      HStack(spacing: 8) {
+        if isCurrent {
+          let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
+            .foregroundStyle(activeTint)
+          if #available(macOS 14.0, *) {
+            indicator.symbolEffect(
+              .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
+          } else {
+            indicator
+          }
+        }
+        Text(formattedDuration)
+          .font(.body.monospacedDigit())
+          .foregroundStyle(isCurrent ? activeTint : .secondary)
+          .lineLimit(1)
+      }
     }
-    .buttonStyle(.plain)
-    .disabled(!isAvailable)
+    .padding(rowInsets)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background {
       if isHovered {
@@ -3090,7 +3814,6 @@ private struct ArtistDetailTrackRowView: View {
     }
   }
 }
-
 private struct BottomFadeMask: View {
   var height: CGFloat = 96
 
