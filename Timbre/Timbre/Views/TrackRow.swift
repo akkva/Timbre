@@ -293,128 +293,39 @@ private struct HoverArtworkPlayButton: View {
 
   @State private var isHovered = false
 
-  var body: some View {
-    Button(action: action) {
-      Text(label)
-        .font(font)
-        .foregroundStyle(isHovered ? hoverColor : baseColor)
-        .lineLimit(lineLimit)
-        .truncationMode(truncationMode)
-        .frame(width: fixedWidth, alignment: alignment)
+  private var textOnlyLabel: some View {
+    Text(label)
+      .font(font)
+      .foregroundStyle(isHovered ? hoverColor : baseColor)
+      .lineLimit(lineLimit)
+      .truncationMode(truncationMode)
+      .fixedSize(horizontal: true, vertical: false)
+  }
+
+  private var linkButton: some View {
+    let button = Button(action: action) {
+      textOnlyLabel
         .contentShape(Rectangle())
     }
     .buttonStyle(.plain)
-    .background {
-      TrackingCursorRectView(
-        cursor: .pointingHand,
-        syncToken: syncToken,
-        onHoverChange: { hovering in
-          isHovered = hovering
-        }
-      )
-      .allowsHitTesting(false)
+    .onHover { hovering in
+      isHovered = hovering
     }
     .onDisappear {
       isHovered = false
     }
-  }
-}
-
-private struct TrackingCursorRectView: NSViewRepresentable {
-  let cursor: NSCursor
-  let syncToken: Int
-  let onHoverChange: (Bool) -> Void
-
-  func makeNSView(context: Context) -> CursorTrackingNSView {
-    let view = CursorTrackingNSView()
-    view.cursor = cursor
-    view.lastSyncToken = syncToken
-    view.onHoverChange = onHoverChange
-    return view
+      return AnyView(button.pointerStyle(.link))
   }
 
-  func updateNSView(_ nsView: CursorTrackingNSView, context: Context) {
-    let tokenChanged = nsView.lastSyncToken != syncToken
-    nsView.cursor = cursor
-    nsView.lastSyncToken = syncToken
-    nsView.onHoverChange = onHoverChange
-    if tokenChanged {
-      nsView.resyncCursorIfNeeded()
-    }
-  }
-}
-
-private final class CursorTrackingNSView: NSView {
-  var cursor: NSCursor = .pointingHand
-  var lastSyncToken: Int = 0
-  var onHoverChange: ((Bool) -> Void)?
-  private var trackingArea: NSTrackingArea?
-  private var isMouseInside = false
-
-  override func updateTrackingAreas() {
-    super.updateTrackingAreas()
-    if let trackingArea {
-      removeTrackingArea(trackingArea)
-    }
-    let options: NSTrackingArea.Options = [
-      .mouseEnteredAndExited,
-      .cursorUpdate,
-      .activeInKeyWindow,
-      .inVisibleRect,
-    ]
-    let area = NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil)
-    addTrackingArea(area)
-    trackingArea = area
-  }
-
-  override func resetCursorRects() {
-    super.resetCursorRects()
-    guard !bounds.isEmpty else { return }
-    addCursorRect(bounds, cursor: cursor)
-  }
-
-  override func mouseEntered(with event: NSEvent) {
-    guard !isMouseInside else { return }
-    isMouseInside = true
-    onHoverChange?(true)
-    cursor.set()
-  }
-
-  override func mouseExited(with event: NSEvent) {
-    guard isMouseInside else { return }
-    isMouseInside = false
-    onHoverChange?(false)
-  }
-
-  override func cursorUpdate(with event: NSEvent) {
-    if isPointerInsideBounds() {
-      isMouseInside = true
-      onHoverChange?(true)
-      cursor.set()
+  var body: some View {
+    if let fixedWidth {
+      linkButton
+        .frame(maxWidth: fixedWidth, alignment: alignment)
+        .clipped()
+        .frame(width: fixedWidth, alignment: alignment)
     } else {
-      super.cursorUpdate(with: event)
+      linkButton
     }
-  }
-
-  func resyncCursorIfNeeded() {
-    guard let window, window.isKeyWindow else { return }
-    let inside = isPointerInsideBounds()
-    if inside != isMouseInside {
-      isMouseInside = inside
-      onHoverChange?(inside)
-    }
-    if inside {
-      window.invalidateCursorRects(for: self)
-      cursor.set()
-    }
-  }
-
-  private func isPointerInsideBounds() -> Bool {
-    guard let window, !bounds.isEmpty else { return false }
-    let screenPoint = NSEvent.mouseLocation
-    let windowPoint = window.convertPoint(fromScreen: screenPoint)
-    let localPoint = convert(windowPoint, from: nil)
-    return visibleRect.contains(localPoint)
   }
 }
 }

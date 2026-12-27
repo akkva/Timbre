@@ -474,7 +474,6 @@ struct SongsView: View {
       if let last = lastScrollOffset {
         guard abs(newOffset - last) > 4 else { return }
         lastScrollOffset = newOffset
-        cursorSyncToken &+= 1
         beginLocateButtonGrace()
       } else {
         lastScrollOffset = newOffset
