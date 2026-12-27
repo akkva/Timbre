@@ -53,6 +53,7 @@ struct PlayerBar: View {
       transport
         .fixedSize(horizontal: true, vertical: false)
         .disabled(track == nil)
+        .zIndex(2)
 
       VStack(alignment: .leading, spacing: 3) {
         HStack(spacing: isCompactDetail ? 8 : 10) {
@@ -115,11 +116,29 @@ struct PlayerBar: View {
           }
 
           VStack(alignment: .leading, spacing: 0) {
+            let titleText = track?.title ?? L10n.tr("Not Playing")
+            let subtitle = subtitleText(for: track)
+            let fadeWidth: CGFloat = isCompactDetail ? 16 : 22
+
             HStack(spacing: 4) {
-              Text(track?.title ?? L10n.tr("Not Playing"))
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-                .contentTransition(.opacity)
+              MarqueeText(
+                text: titleText,
+                font: .headline.weight(.semibold),
+                speed: 32,
+                pauseDuration: 1.8,
+                spacing: 36,
+                isPaused: !player.isPlaying,
+                resetKey: track?.id,
+                syncGroup: "player-bar-track-info",
+                syncOrder: 0
+              )
+              .frame(height: 16, alignment: .leading)
+              .contentTransition(.opacity)
+              .trackInfoOverflowFadeMask(
+                text: titleText,
+                font: .headline.weight(.semibold),
+                trailingFadeWidth: fadeWidth
+              )
 
               if let track {
                 let isFav = library.isFavourite(track.id)
@@ -130,17 +149,28 @@ struct PlayerBar: View {
             }
             .frame(height: 16, alignment: .leading)
 
-            Text(subtitleText(for: track))
-              .font(.caption)
-              .foregroundStyle(.primary)
-              .lineLimit(1)
-              .frame(height: 14, alignment: .leading)
-              .contentTransition(.opacity)
+            MarqueeText(
+              text: subtitle,
+              font: .subheadline,
+              speed: 32,
+              pauseDuration: 1.8,
+              spacing: 36,
+              isPaused: !player.isPlaying,
+              resetKey: track?.id,
+              syncGroup: "player-bar-track-info",
+              syncOrder: 1
+            )
+            .frame(height: 14, alignment: .leading)
+            .contentTransition(.opacity)
+            .trackInfoOverflowFadeMask(
+              text: subtitle,
+              font: .subheadline,
+              trailingFadeWidth: fadeWidth
+            )
           }
+          .frame(maxWidth: .infinity, alignment: .leading)
           .animation(TimbreMotion.contentChange(reduceMotion: reduceMotion), value: track?.id)
           .onHover { isTrackHovered = $0 }
-
-          Spacer(minLength: 2)
         }
         .padding(.vertical, 1)
 
@@ -505,6 +535,67 @@ struct PlayerBar: View {
         openWindow(id: "mini-player")
       }
     }
+  }
+}
+
+private struct TrackInfoOverflowFadeMaskModifier: ViewModifier {
+  let text: String
+  let font: Font
+  let trailingFadeWidth: CGFloat
+
+  func body(content: Content) -> some View {
+    content.mask {
+      GeometryReader { geo in
+        let width = max(geo.size.width, 1)
+        let textWidth = measuredTextWidth(text, font: font)
+        let isTruncated = textWidth > width + 0.5
+
+        if isTruncated {
+          let trailStart = max(1 - trailingFadeWidth / width, 0.72)
+          LinearGradient(
+            stops: [
+              .init(color: .black, location: 0),
+              .init(color: .black, location: trailStart),
+              .init(color: .clear, location: 1)
+            ],
+            startPoint: .leading,
+            endPoint: .trailing
+          )
+        } else {
+          Color.black
+        }
+      }
+    }
+  }
+
+  private func measuredTextWidth(_ text: String, font: Font) -> CGFloat {
+    let nsFont = resolvedNSFont(for: font)
+    let attributes: [NSAttributedString.Key: Any] = [.font: nsFont]
+    return (text as NSString).size(withAttributes: attributes).width
+  }
+
+  private func resolvedNSFont(for font: Font) -> NSFont {
+    if font == .subheadline {
+      return NSFont.preferredFont(forTextStyle: .subheadline)
+    }
+    let base = NSFont.preferredFont(forTextStyle: .headline)
+    return NSFont.systemFont(ofSize: base.pointSize, weight: .semibold)
+  }
+}
+
+private extension View {
+  func trackInfoOverflowFadeMask(
+    text: String,
+    font: Font,
+    trailingFadeWidth: CGFloat = 22
+  ) -> some View {
+    modifier(
+      TrackInfoOverflowFadeMaskModifier(
+        text: text,
+        font: font,
+        trailingFadeWidth: trailingFadeWidth
+      )
+    )
   }
 }
 
