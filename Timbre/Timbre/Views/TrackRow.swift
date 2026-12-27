@@ -104,7 +104,7 @@ struct TrackRow: View {
     let showPlayingAnimation = isCurrent && (isPlayingTrack ?? player.isPlaying)
     let available = isAvailable ?? library.isAvailable(track)
 
-    HStack(spacing: 12) {
+    HStack(spacing: 8) {
       if showsArtwork {
         artworkCell(
           track: track,
@@ -116,6 +116,7 @@ struct TrackRow: View {
         Text(track.title)
           .foregroundStyle(isCurrent ? activeTint : .primary)
           .lineLimit(1)
+          .truncationMode(.tail)
         if showsSubtitle {
           let subtitleLabel = subtitle ?? L10n.displayArtist(track.artist)
           if let onArtistTap {
@@ -136,7 +137,9 @@ struct TrackRow: View {
           }
         }
       }
-      Spacer(minLength: 8)
+      .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+      .layoutPriority(1)
+      Spacer(minLength: 4)
       if let albumColumnText {
         if let onAlbumTap {
           HoverLinkButton(
@@ -185,7 +188,7 @@ struct TrackRow: View {
           .frame(width: playCountColumnWidth, alignment: .trailing)
           .layoutPriority(1)
       }
-      HStack(spacing: 8) {
+      HStack(spacing: 6) {
         Spacer(minLength: 0)
         if isCurrent {
           let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
@@ -364,7 +367,7 @@ struct TrackRows: View {
           player.play((queue ?? tracks).map(\.id), startAt: index)
         }
       } label: {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
           if isSelecting {
             Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
               .font(.title3)
@@ -425,7 +428,7 @@ struct ReorderableTrackRow: View {
   }
 
   var body: some View {
-    HStack(spacing: 6) {
+    HStack(spacing: 4) {
       Button {
         if isSelecting {
           onToggleSelect?()
@@ -484,7 +487,7 @@ struct ReorderableTrackRow: View {
         Image(systemName: "line.3.horizontal")
           .font(.caption)
           .foregroundStyle(.tertiary)
-          .frame(width: 18, height: 22)
+          .frame(width: 14, height: 22)
           .contentShape(Rectangle())
           .draggable(dragPayload) {
             HStack(spacing: 8) {
