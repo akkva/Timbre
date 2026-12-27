@@ -54,6 +54,7 @@ struct SongsView: View {
 
   @State private var isScrolling = false
   @State private var lastScrollOffset: CGFloat?
+  @State private var cursorSyncToken = 0
   @State private var locateButtonGraceTask: Task<Void, Never>?
   @State private var locateFollowUpTask: Task<Void, Never>?
 
@@ -325,10 +326,7 @@ struct SongsView: View {
     }
     .confirmationDialog(
       batchDeleteDialogTitle,
-      isPresented: Binding(
-        get: { batchDeleteRequest != nil },
-        set: { if !$0 { batchDeleteRequest = nil } }
-      ),
+      isPresented: batchDeletePresentedBinding,
       titleVisibility: .visible,
       presenting: batchDeleteRequest
     ) { request in
@@ -476,6 +474,7 @@ struct SongsView: View {
       if let last = lastScrollOffset {
         guard abs(newOffset - last) > 4 else { return }
         lastScrollOffset = newOffset
+        cursorSyncToken &+= 1
         beginLocateButtonGrace()
       } else {
         lastScrollOffset = newOffset
@@ -740,13 +739,42 @@ struct SongsView: View {
     }
   }
 
+  private func resolvedAlbum(for track: Track) -> LibraryStore.Album? {
+    if let exact = library.albums.first(where: {
+      $0.title == track.album && ($0.artist == track.albumArtist || $0.artist == track.artist)
+    }) {
+      return exact
+    }
+    if let containing = library.albums.first(where: {
+      $0.title == track.album && $0.trackIDs.contains(track.id)
+    }) {
+      return containing
+    }
+    return library.albums.first(where: { $0.title == track.album })
+  }
+
+  private var batchDeletePresentedBinding: Binding<Bool> {
+    Binding(
+      get: { batchDeleteRequest != nil },
+      set: { isPresented in
+        if !isPresented {
+          batchDeleteRequest = nil
+        }
+      }
+    )
+  }
+
   // MARK: - Local Library Body
 
   @ViewBuilder
   private var localListBody: some View {
     let currentSongs = listSnapshot.tracks
     let currentIDs = listSnapshot.trackIDs
-    let showAlbumInSubtitle = sort == .album || isSearchingLocal
+    let showAlbumInSubtitle = isSearchingLocal
+    let albumColumnWidth: CGFloat = availableWidth >= 760 ? 240 : (availableWidth >= 620 ? 180 : 0)
+    let genreColumnWidth: CGFloat = availableWidth >= 980 ? 125 : 0
+    let yearColumnWidth: CGFloat = availableWidth >= 1060 ? 64 : 0
+    let playCountColumnWidth: CGFloat = availableWidth >= 1150 ? 76 : 0
     let activeSearchField = navigation.searchField
     let activeQuery = trimmedQuery
     let isSearchMode = isSearchingLocal
@@ -789,21 +817,65 @@ struct SongsView: View {
       let dividerIndent: CGFloat = isSelecting ? 104 : 72
       ForEach(Array(currentSongs.enumerated()), id: \.element.id) { index, track in
         let isSelected = selectedTrackIDs.contains(track.id)
+        let isFavourite = library.isFavourite(track.id)
         let subtitleText =
           showAlbumInSubtitle
           ? "\(L10n.displayArtist(track.artist)) — \(L10n.displayAlbum(track.album))"
           : L10n.displayArtist(track.artist)
 
+        let albumColumnText: String? =
+          albumColumnWidth > 0 ? L10n.displayAlbum(track.album) : nil
+        let genreColumnText: String? =
+          genreColumnWidth > 0 ? track.displayGenre : nil
+        let yearColumnText: String? =
+          yearColumnWidth > 0 ? (track.year.map { "\($0)" } ?? "—") : nil
+        let playCountValue = playHistory.count(for: track.id)
+        let playCountColumnText: String? =
+          playCountColumnWidth > 0 ? "\(playCountValue)" : nil
+        let resolvedAlbum = resolvedAlbum(for: track)
+        let isCurrentTrack = player.currentTrack?.id == track.id
+        let isPlayingCurrentTrack = isCurrentTrack && player.isPlaying
+
         SongRowView(
           track: track,
           subtitle: subtitleText,
+          albumColumnText: albumColumnText,
+          albumColumnWidth: albumColumnWidth,
+          genreColumnText: genreColumnText,
+          genreColumnWidth: genreColumnWidth,
+          yearColumnText: yearColumnText,
+          yearColumnWidth: yearColumnWidth,
+          playCountColumnText: playCountColumnText,
+          playCountColumnWidth: playCountColumnWidth,
           rowInsets: Self.rowInsets,
           isSelected: isSelected,
           isSelecting: isSelecting,
+          isFavourite: isFavourite,
           isAvailable: library.isAvailable(track),
+          isCurrentTrack: isCurrentTrack,
+          isPlayingCurrentTrack: isPlayingCurrentTrack,
+          cursorSyncToken: cursorSyncToken,
           accentColor: themeManager.accentColor,
           showDivider: index < currentSongs.count - 1,
           dividerIndent: dividerIndent,
+          onToggleFavourite: {
+            library.toggleFavourite(track.id)
+          },
+          onArtistTap: {
+            navigation.navigateToArtist(track.artist)
+          },
+          onAlbumTap: resolvedAlbum.map { album in
+            { navigation.navigateToAlbum(album) }
+          },
+          onArtworkTap: {
+            if isCurrentTrack {
+              player.togglePlayPause()
+            } else if let queueName = searchQueueName {
+              player.playInNewQueue(currentIDs, startAt: index, name: queueName)
+            } else {
+              player.playInNamedQueue(currentIDs, name: "Songs", startAt: index)
+            }
+          },
           onSelect: {
             if isSelecting {
               if selectedTrackIDs.contains(track.id) {
@@ -811,10 +883,6 @@ struct SongsView: View {
               } else {
                 selectedTrackIDs.insert(track.id)
               }
-            } else if let queueName = searchQueueName {
-              player.playInNewQueue(currentIDs, startAt: index, name: queueName)
-            } else {
-              player.playInNamedQueue(currentIDs, name: "Songs", startAt: index)
             }
           }
         )
@@ -830,44 +898,99 @@ struct SongsView: View {
 private struct SongRowView: View, Equatable {
   let track: Track
   let subtitle: String
+  let albumColumnText: String?
+  let albumColumnWidth: CGFloat
+  let genreColumnText: String?
+  let genreColumnWidth: CGFloat
+  let yearColumnText: String?
+  let yearColumnWidth: CGFloat
+  let playCountColumnText: String?
+  let playCountColumnWidth: CGFloat
   let rowInsets: EdgeInsets
   let isSelected: Bool
   let isSelecting: Bool
+  let isFavourite: Bool
   let isAvailable: Bool
+  let isCurrentTrack: Bool
+  let isPlayingCurrentTrack: Bool
+  let cursorSyncToken: Int
   let accentColor: Color
   let showDivider: Bool
   let dividerIndent: CGFloat
+  let onToggleFavourite: () -> Void
+  let onArtistTap: () -> Void
+  let onAlbumTap: (() -> Void)?
+  let onArtworkTap: () -> Void
   let onSelect: () -> Void
 
   @State private var isHovered = false
 
   static func == (lhs: SongRowView, rhs: SongRowView) -> Bool {
-    lhs.track == rhs.track && lhs.subtitle == rhs.subtitle && lhs.rowInsets == rhs.rowInsets
+    lhs.track == rhs.track && lhs.subtitle == rhs.subtitle
+      && lhs.albumColumnText == rhs.albumColumnText
+      && lhs.albumColumnWidth == rhs.albumColumnWidth
+      && lhs.genreColumnText == rhs.genreColumnText
+      && lhs.genreColumnWidth == rhs.genreColumnWidth
+      && lhs.yearColumnText == rhs.yearColumnText
+      && lhs.yearColumnWidth == rhs.yearColumnWidth
+      && lhs.playCountColumnText == rhs.playCountColumnText
+      && lhs.playCountColumnWidth == rhs.playCountColumnWidth
+      && lhs.rowInsets == rhs.rowInsets
       && lhs.isSelected == rhs.isSelected && lhs.isSelecting == rhs.isSelecting
-      && lhs.isAvailable == rhs.isAvailable && lhs.accentColor == rhs.accentColor
-      && lhs.showDivider == rhs.showDivider && lhs.dividerIndent == rhs.dividerIndent
+      && lhs.isFavourite == rhs.isFavourite && lhs.isAvailable == rhs.isAvailable
+      && lhs.isCurrentTrack == rhs.isCurrentTrack
+      && lhs.isPlayingCurrentTrack == rhs.isPlayingCurrentTrack
+      && lhs.cursorSyncToken == rhs.cursorSyncToken
+      && lhs.accentColor == rhs.accentColor && lhs.showDivider == rhs.showDivider
+      && lhs.dividerIndent == rhs.dividerIndent
   }
 
   var body: some View {
-    Button(action: onSelect) {
-      HStack(spacing: 10) {
-        if isSelecting {
-          Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-            .font(.title3)
-            .foregroundStyle(isSelected ? accentColor : Color.secondary)
+    Group {
+      if isSelecting {
+        Button(action: onSelect) {
+          rowContent
         }
+        .buttonStyle(.plain)
+      } else {
+        rowContent
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private var rowContent: some View {
+    HStack(spacing: 10) {
+      if isSelecting {
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+          .font(.title3)
+          .foregroundStyle(isSelected ? accentColor : Color.secondary)
+      }
         TrackRow(
           track: track,
-          subtitle: subtitle
+          subtitle: subtitle,
+          albumColumnText: albumColumnText,
+          albumColumnWidth: albumColumnWidth,
+          genreColumnText: genreColumnText,
+          genreColumnWidth: genreColumnWidth,
+          yearColumnText: yearColumnText,
+          yearColumnWidth: yearColumnWidth,
+          playCountColumnText: playCountColumnText,
+          playCountColumnWidth: playCountColumnWidth,
+          trailingAccessory: !isSelecting && (isFavourite || isHovered)
+            ? AnyView(favouriteButton)
+            : nil,
+          onArtistTap: isSelecting ? nil : onArtistTap,
+          onAlbumTap: isSelecting ? nil : onAlbumTap,
+          onArtworkTap: isSelecting ? nil : onArtworkTap,
+          isRowHovered: isHovered,
+          showsHoverPlayButton: !isSelecting && isAvailable,
+          cursorSyncToken: cursorSyncToken
         )
-      }
-      .padding(rowInsets)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .disabled(!isSelecting && !isAvailable)
+    .padding(rowInsets)
     .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
     .background {
       if isHovered {
         Color.primary.opacity(0.045)
@@ -893,6 +1016,21 @@ private struct SongRowView: View, Equatable {
         TrackMenuItems(ids: [track.id], favouriteID: track.id)
       }
     }
+  }
+
+  private var favouriteButton: some View {
+    Button(action: onToggleFavourite) {
+      Image(systemName: isFavourite ? "heart.fill" : "heart")
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(isFavourite ? accentColor : .secondary)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help(isFavourite ? L10n.tr("Remove from Favourites") : L10n.tr("Add to Favourites"))
+    .accessibilityLabel(
+      isFavourite ? L10n.tr("Remove from Favourites") : L10n.tr("Add to Favourites")
+    )
   }
 }
 

@@ -74,6 +74,21 @@ struct TrackRow: View {
   var neutralActiveColor: Color? = nil
   var showsArtwork: Bool = true
   var showsSubtitle: Bool = true
+  var albumColumnText: String? = nil
+  var albumColumnWidth: CGFloat = 260
+  var genreColumnText: String? = nil
+  var genreColumnWidth: CGFloat = 130
+  var yearColumnText: String? = nil
+  var yearColumnWidth: CGFloat = 64
+  var playCountColumnText: String? = nil
+  var playCountColumnWidth: CGFloat = 76
+  var trailingAccessory: AnyView? = nil
+  var onArtistTap: (() -> Void)? = nil
+  var onAlbumTap: (() -> Void)? = nil
+  var onArtworkTap: (() -> Void)? = nil
+  var isRowHovered: Bool = false
+  var showsHoverPlayButton: Bool = false
+  var cursorSyncToken: Int = 0
 
   @Environment(LibraryStore.self) private var library
   @Environment(PlayerController.self) private var player
@@ -91,40 +106,317 @@ struct TrackRow: View {
 
     HStack(spacing: 12) {
       if showsArtwork {
-        ArtworkView(artworkKey: track.artworkKey, size: 44)
+        artworkCell(
+          track: track,
+          isCurrent: isCurrent,
+          showPlayingAnimation: showPlayingAnimation
+        )
       }
       VStack(alignment: .leading, spacing: showsSubtitle ? 2 : 0) {
         Text(track.title)
           .foregroundStyle(isCurrent ? activeTint : .primary)
           .lineLimit(1)
         if showsSubtitle {
-          Text(subtitle ?? L10n.displayArtist(track.artist))
-            .font(.subheadline)
-            .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-            .lineLimit(1)
+          let subtitleLabel = subtitle ?? L10n.displayArtist(track.artist)
+          if let onArtistTap {
+            HoverLinkButton(
+              label: subtitleLabel,
+              font: .subheadline,
+              baseColor: Color(nsColor: .secondaryLabelColor),
+              hoverColor: .primary,
+              lineLimit: 1,
+              syncToken: cursorSyncToken,
+              action: onArtistTap
+            )
+          } else {
+            Text(subtitleLabel)
+              .font(.subheadline)
+              .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+              .lineLimit(1)
+          }
         }
       }
       Spacer(minLength: 8)
-      if isCurrent {
-        let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
-          .foregroundStyle(activeTint)
-        if #available(macOS 14.0, *) {
-          indicator.symbolEffect(
-            .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
+      if let albumColumnText {
+        if let onAlbumTap {
+          HoverLinkButton(
+            label: albumColumnText,
+            font: .body,
+            baseColor: isCurrent ? activeTint : .primary,
+            hoverColor: activeTint,
+            lineLimit: 1,
+            truncationMode: .tail,
+            fixedWidth: albumColumnWidth,
+            alignment: .leading,
+            syncToken: cursorSyncToken,
+            action: onAlbumTap
+          )
+          .layoutPriority(1)
         } else {
-          indicator
+          Text(albumColumnText)
+            .foregroundStyle(isCurrent ? activeTint : .primary)
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(width: albumColumnWidth, alignment: .leading)
+            .layoutPriority(1)
         }
       }
-      Text(formatTime(track.duration))
-        .font(.subheadline.monospacedDigit())
-        .foregroundStyle(isCurrent ? activeTint : .secondary)
-        .lineLimit(1)
-        .fixedSize(horizontal: true, vertical: false)
-        .layoutPriority(1)
+      if let genreColumnText {
+        Text(genreColumnText)
+          .foregroundStyle(isCurrent ? activeTint : .primary)
+          .lineLimit(1)
+          .truncationMode(.tail)
+          .frame(width: genreColumnWidth, alignment: .leading)
+          .layoutPriority(1)
+      }
+      if let yearColumnText {
+        Text(yearColumnText)
+          .font(.body.monospacedDigit())
+          .foregroundStyle(isCurrent ? activeTint : .primary)
+          .lineLimit(1)
+          .frame(width: yearColumnWidth, alignment: .leading)
+          .layoutPriority(1)
+      }
+      if let playCountColumnText {
+        Text(playCountColumnText)
+          .font(.body.monospacedDigit())
+          .foregroundStyle(isCurrent ? activeTint : .primary)
+          .lineLimit(1)
+          .frame(width: playCountColumnWidth, alignment: .trailing)
+          .layoutPriority(1)
+      }
+      HStack(spacing: 8) {
+        Spacer(minLength: 0)
+        if isCurrent {
+          let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
+            .foregroundStyle(activeTint)
+          if #available(macOS 14.0, *) {
+            indicator.symbolEffect(
+              .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
+          } else {
+            indicator
+          }
+        }
+        if let trailingAccessory {
+          trailingAccessory
+        }
+        Text(formatTime(track.duration))
+          .font(.subheadline.monospacedDigit())
+          .foregroundStyle(isCurrent ? activeTint : .secondary)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+      }
+      .frame(width: albumColumnText != nil ? 96 : nil, alignment: .trailing)
     }
     .contentShape(Rectangle())
     .opacity(available ? 1 : 0.4)
   }
+
+  @ViewBuilder
+  private func artworkCell(
+    track: Track,
+    isCurrent: Bool,
+    showPlayingAnimation: Bool
+  ) -> some View {
+    HoverArtworkPlayButton(
+      artworkKey: track.artworkKey,
+      isPlaying: showPlayingAnimation,
+      showsHoverPlayButton: showsHoverPlayButton,
+      onTap: onArtworkTap
+    )
+  }
+
+private struct HoverArtworkPlayButton: View {
+  let artworkKey: String?
+  let isPlaying: Bool
+  let showsHoverPlayButton: Bool
+  let onTap: (() -> Void)?
+
+  @State private var isArtworkHovered = false
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 4.4, style: .continuous)
+    let content = ArtworkView(artworkKey: artworkKey, size: 44)
+      .frame(width: 44, height: 44)
+      .overlay {
+        if showsHoverPlayButton && isArtworkHovered {
+          ZStack {
+            Color.black.opacity(0.45)
+            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+              .font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(.white)
+          }
+          .clipShape(shape)
+        }
+      }
+      .contentShape(shape)
+
+    Group {
+      if let onTap, showsHoverPlayButton {
+        Button(action: onTap) {
+          content
+        }
+        .buttonStyle(.plain)
+        .help(isPlaying ? L10n.tr("Pause") : L10n.tr("Play"))
+        .accessibilityLabel(isPlaying ? L10n.tr("Pause") : L10n.tr("Play"))
+      } else {
+        content
+      }
+    }
+    .frame(width: 44, height: 44)
+    .onHover { hovering in
+      guard showsHoverPlayButton else {
+        isArtworkHovered = false
+        return
+      }
+      withAnimation(.easeOut(duration: 0.12)) {
+        isArtworkHovered = hovering
+      }
+    }
+    .onDisappear {
+      isArtworkHovered = false
+    }
+  }
+}
+
+private struct HoverLinkButton: View {
+  let label: String
+  let font: Font
+  let baseColor: Color
+  let hoverColor: Color
+  var lineLimit: Int = 1
+  var truncationMode: Text.TruncationMode = .tail
+  var fixedWidth: CGFloat? = nil
+  var alignment: Alignment = .leading
+  var syncToken: Int = 0
+  let action: () -> Void
+
+  @State private var isHovered = false
+
+  var body: some View {
+    Button(action: action) {
+      Text(label)
+        .font(font)
+        .foregroundStyle(isHovered ? hoverColor : baseColor)
+        .lineLimit(lineLimit)
+        .truncationMode(truncationMode)
+        .frame(width: fixedWidth, alignment: alignment)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .background {
+      TrackingCursorRectView(
+        cursor: .pointingHand,
+        syncToken: syncToken,
+        onHoverChange: { hovering in
+          isHovered = hovering
+        }
+      )
+      .allowsHitTesting(false)
+    }
+    .onDisappear {
+      isHovered = false
+    }
+  }
+}
+
+private struct TrackingCursorRectView: NSViewRepresentable {
+  let cursor: NSCursor
+  let syncToken: Int
+  let onHoverChange: (Bool) -> Void
+
+  func makeNSView(context: Context) -> CursorTrackingNSView {
+    let view = CursorTrackingNSView()
+    view.cursor = cursor
+    view.lastSyncToken = syncToken
+    view.onHoverChange = onHoverChange
+    return view
+  }
+
+  func updateNSView(_ nsView: CursorTrackingNSView, context: Context) {
+    let tokenChanged = nsView.lastSyncToken != syncToken
+    nsView.cursor = cursor
+    nsView.lastSyncToken = syncToken
+    nsView.onHoverChange = onHoverChange
+    if tokenChanged {
+      nsView.resyncCursorIfNeeded()
+    }
+  }
+}
+
+private final class CursorTrackingNSView: NSView {
+  var cursor: NSCursor = .pointingHand
+  var lastSyncToken: Int = 0
+  var onHoverChange: ((Bool) -> Void)?
+  private var trackingArea: NSTrackingArea?
+  private var isMouseInside = false
+
+  override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    if let trackingArea {
+      removeTrackingArea(trackingArea)
+    }
+    let options: NSTrackingArea.Options = [
+      .mouseEnteredAndExited,
+      .cursorUpdate,
+      .activeInKeyWindow,
+      .inVisibleRect,
+    ]
+    let area = NSTrackingArea(rect: bounds, options: options, owner: self, userInfo: nil)
+    addTrackingArea(area)
+    trackingArea = area
+  }
+
+  override func resetCursorRects() {
+    super.resetCursorRects()
+    guard !bounds.isEmpty else { return }
+    addCursorRect(bounds, cursor: cursor)
+  }
+
+  override func mouseEntered(with event: NSEvent) {
+    guard !isMouseInside else { return }
+    isMouseInside = true
+    onHoverChange?(true)
+    cursor.set()
+  }
+
+  override func mouseExited(with event: NSEvent) {
+    guard isMouseInside else { return }
+    isMouseInside = false
+    onHoverChange?(false)
+  }
+
+  override func cursorUpdate(with event: NSEvent) {
+    if isPointerInsideBounds() {
+      isMouseInside = true
+      onHoverChange?(true)
+      cursor.set()
+    } else {
+      super.cursorUpdate(with: event)
+    }
+  }
+
+  func resyncCursorIfNeeded() {
+    guard let window, window.isKeyWindow else { return }
+    let inside = isPointerInsideBounds()
+    if inside != isMouseInside {
+      isMouseInside = inside
+      onHoverChange?(inside)
+    }
+    if inside {
+      window.invalidateCursorRects(for: self)
+      cursor.set()
+    }
+  }
+
+  private func isPointerInsideBounds() -> Bool {
+    guard let window, !bounds.isEmpty else { return false }
+    let screenPoint = NSEvent.mouseLocation
+    let windowPoint = window.convertPoint(fromScreen: screenPoint)
+    let localPoint = convert(windowPoint, from: nil)
+    return visibleRect.contains(localPoint)
+  }
+}
 }
 
 struct TrackRows: View {
