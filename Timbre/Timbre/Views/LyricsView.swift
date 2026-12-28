@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -36,6 +37,42 @@ private struct LyricsInlineNavTitleModifier: ViewModifier {
   }
 }
 
+enum SyllableAnimationStyle: String, CaseIterable, Identifiable {
+  case standard
+  case bouncingNotes
+  case glowPulse
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .standard:
+      return L10n.tr("Default")
+    case .bouncingNotes:
+      return L10n.tr("Bouncing Notes")
+    case .glowPulse:
+      return L10n.tr("Soft Glow")
+    }
+  }
+
+  static let storageKey = "timbre.lyrics.syllableAnimationStyle"
+
+  static var current: SyllableAnimationStyle {
+    get {
+      let raw = UserDefaults.standard.string(forKey: storageKey) ?? ""
+      return SyllableAnimationStyle(rawValue: raw) ?? .standard
+    }
+    set {
+      UserDefaults.standard.set(newValue.rawValue, forKey: storageKey)
+      NotificationCenter.default.post(name: .timbreSyllableAnimationStyleDidChange, object: newValue.rawValue)
+    }
+  }
+}
+
+extension Notification.Name {
+  static let timbreSyllableAnimationStyleDidChange = Notification.Name("timbreSyllableAnimationStyleDidChange")
+}
+
 struct LyricsView: View {
   var embedded = false
   var isOverlay = false
@@ -57,6 +94,7 @@ struct LyricsView: View {
   @Environment(\.isFullPlayerLyrics) private var isFullPlayerLyrics
 
   @AppStorage("timbre.lyrics.showTranslation") private var showTranslation = true
+  @AppStorage(SyllableAnimationStyle.storageKey) private var syllableAnimationRaw = SyllableAnimationStyle.standard.rawValue
   @State private var lyricsPreferences = LyricsPreferencesStore()
   @State private var lyrics: Lyrics?
   @State private var source: LyricsSource?
@@ -611,9 +649,11 @@ struct LyricsView: View {
     let displayLines = filteredLinesForDisplay(in: lyrics)
     let displayLyrics = Lyrics(lines: displayLines, isTimed: lyrics.isTimed)
 
+    let syllableStyle = SyllableAnimationStyle(rawValue: syllableAnimationRaw) ?? .standard
     return TimedLyricsScrollView(
       lyrics: displayLyrics,
       currentTime: player?.currentTime ?? 0,
+      isPlaying: player?.isPlaying ?? false,
       showTranslation: showTranslation,
       fontSize: timedLyricBaseFontSize,
       horizontalAlignment: lyricHorizontalAlignment,
@@ -622,6 +662,7 @@ struct LyricsView: View {
       scaleAnchor: lyricScaleAnchor,
       accentColor: effectiveHighlightColor,
       animationStyle: themeManager.settings.lyricsAnimationStyle,
+      syllableStyle: syllableStyle,
       reduceMotion: reduceMotion,
       onSeek: { time in
         player?.seek(to: time)
@@ -773,6 +814,7 @@ struct LyricsMenuContent: View {
 private struct TimedLyricsScrollView: View {
   let lyrics: Lyrics
   let currentTime: TimeInterval
+  let isPlaying: Bool
   let showTranslation: Bool
   let fontSize: CGFloat
   let horizontalAlignment: HorizontalAlignment
@@ -781,6 +823,7 @@ private struct TimedLyricsScrollView: View {
   let scaleAnchor: UnitPoint
   let accentColor: Color
   let animationStyle: LyricsAnimationStyle
+  let syllableStyle: SyllableAnimationStyle
   let reduceMotion: Bool
   let onSeek: (TimeInterval) -> Void
 
@@ -870,22 +913,6 @@ private struct TimedLyricsScrollView: View {
     }
   }
 
-  private func lineTransitionAnimation(distance: Int) -> Animation? {
-    guard !reduceMotion else { return nil }
-    switch animationStyle {
-    case .default:
-      return .easeOut(duration: 0.2)
-    case .jellyWave:
-      let stagger = min(Double(distance) * 0.025, 0.18)
-      return .spring(response: 0.46, dampingFraction: 0.56).delay(stagger)
-    case .smoothBreath:
-      return .easeInOut(duration: 0.4)
-    case .springSlide:
-      let stagger = min(Double(distance) * 0.015, 0.10)
-      return .spring(response: 0.38, dampingFraction: 0.68).delay(stagger)
-    }
-  }
-
   private func opacityForLine(isCurrent: Bool, distance: Int) -> Double {
     switch animationStyle {
     case .default, .springSlide:
@@ -918,53 +945,59 @@ private struct TimedLyricsScrollView: View {
     }
   }
 
-  private func verticalOffsetForLine(isCurrent: Bool, index: Int, anchorIndex: Int) -> CGFloat {
-    guard !reduceMotion else { return 0 }
-    switch animationStyle {
-    case .jellyWave:
-      if isCurrent { return -2 }
-      return index > anchorIndex ? 4 : -4
-    case .springSlide:
-      if isCurrent { return 0 }
-      return index > anchorIndex ? 3 : -3
-    default:
-      return 0
-    }
-  }
-
   @ViewBuilder
   private func scrollContent(proxy: ScrollViewProxy) -> some View {
     let baseScroll = ScrollView {
-      LazyVStack(alignment: horizontalAlignment, spacing: 18) {
+      VStack(alignment: horizontalAlignment, spacing: 22) {
         ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { index, line in
           let isCurrent = activeIndex == index
+          let isSyllableCurrent = isCurrent && !line.syllables.isEmpty
           let anchorIndex = activeIndex ?? index
           let distance = abs(index - anchorIndex)
-          let lineOpacity = opacityForLine(isCurrent: isCurrent, distance: distance)
-          let lineScale = scaleForLine(isCurrent: isCurrent, distance: distance)
-          let lineYOffset = verticalOffsetForLine(
-            isCurrent: isCurrent, index: index, anchorIndex: anchorIndex)
+          let lineOpacity = isSyllableCurrent ? 1.0 : opacityForLine(isCurrent: isCurrent, distance: distance)
+          let lineScale = isSyllableCurrent ? 1.0 : scaleForLine(isCurrent: isCurrent, distance: distance)
+          let nextLineStart = index + 1 < lyrics.lines.count ? lyrics.lines[index + 1].time : nil
 
-          VStack(alignment: horizontalAlignment, spacing: 4) {
-            lyricTextView(for: line, isCurrent: isCurrent)
-              .font(.system(size: fontSize, weight: isCurrent ? .bold : .medium))
+          VStack(alignment: horizontalAlignment, spacing: 12) {
+            LyricLineRowView(
+              line: line,
+              nextLineStart: nextLineStart,
+              currentTime: isCurrent ? currentTime : 0,
+              isPlaying: isCurrent && isPlaying,
+              isCurrent: isCurrent,
+              fontSize: fontSize,
+              horizontalAlignment: horizontalAlignment,
+              textAlignment: textAlignment,
+              accentColor: accentColor,
+              syllableStyle: syllableStyle,
+              reduceMotion: reduceMotion
+            )
+            .frame(maxWidth: .infinity, alignment: frameAlignment)
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(2)
             if showTranslation, let translation = line.translation, !translation.isEmpty {
               Text(translation)
                 .font(
                   .system(size: max(13, fontSize * 0.76), weight: isCurrent ? .medium : .regular)
                 )
                 .foregroundStyle(
-                  isCurrent ? accentColor.opacity(0.85) : Color.secondary.opacity(0.85))
+                  isCurrent ? accentColor.opacity(0.88) : Color.secondary.opacity(0.82))
+                .multilineTextAlignment(textAlignment)
+                .frame(maxWidth: .infinity, alignment: frameAlignment)
+                .fixedSize(horizontal: false, vertical: true)
+                .layoutPriority(1)
             }
           }
-          .animation(nil, value: isCurrent)
-          .opacity(lineOpacity)
-          .scaleEffect(lineScale, anchor: scaleAnchor)
-          .offset(y: lineYOffset)
-          .multilineTextAlignment(textAlignment)
+          .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: frameAlignment)
+          .opacity(lineOpacity)
+          .scaleEffect(isSyllableCurrent ? 1.0 : lineScale, anchor: scaleAnchor)
+          .compositingGroup()
           .contentShape(Rectangle())
-          .animation(lineTransitionAnimation(distance: distance), value: activeIndex)
+          .animation(
+            (reduceMotion || isSyllableCurrent) ? nil : scrollAnimation,
+            value: activeIndex
+          )
           .onTapGesture {
             scrollGraceTask?.cancel()
             isManualScrolling = false
@@ -1010,22 +1043,6 @@ private struct TimedLyricsScrollView: View {
     }
   }
 
-  private func lyricTextView(for line: LyricLine, isCurrent: Bool) -> Text {
-    if line.text.isEmpty && line.syllables.isEmpty {
-      return Text("♪").foregroundStyle(isCurrent ? accentColor : Color.secondary)
-    }
-    guard isCurrent, !line.syllables.isEmpty else {
-      return Text(line.text)
-        .foregroundStyle(isCurrent ? accentColor : Color.secondary)
-    }
-    return line.syllables.reduce(Text("")) { partial, syllable in
-      let sung = currentTime >= syllable.start
-      let piece = Text(syllable.text)
-        .foregroundStyle(sung ? accentColor : accentColor.opacity(0.45))
-      return partial + piece
-    }
-  }
-
   private func beginManualScrollGrace(proxy: ScrollViewProxy) {
     isManualScrolling = true
     scrollGraceTask?.cancel()
@@ -1042,6 +1059,457 @@ private struct TimedLyricsScrollView: View {
   }
 }
 
+private struct LyricLineRowView: View {
+  let line: LyricLine
+  let nextLineStart: TimeInterval?
+  let currentTime: TimeInterval
+  let isPlaying: Bool
+  let isCurrent: Bool
+  let fontSize: CGFloat
+  let horizontalAlignment: HorizontalAlignment
+  let textAlignment: TextAlignment
+  let accentColor: Color
+  let syllableStyle: SyllableAnimationStyle
+  let reduceMotion: Bool
+
+  var body: some View {
+    if line.text.isEmpty && line.syllables.isEmpty {
+      Text("♪")
+        .font(.system(size: fontSize, weight: isCurrent ? .bold : .medium))
+        .foregroundStyle(isCurrent ? accentColor : Color.secondary)
+    } else if isCurrent && !line.syllables.isEmpty {
+      SmoothSyllableLineView(
+        line: line,
+        nextLineStart: nextLineStart,
+        targetTime: currentTime,
+        isPlaying: isPlaying,
+        fontSize: fontSize,
+        alignment: horizontalAlignment,
+        accentColor: accentColor,
+        syllableStyle: syllableStyle,
+        reduceMotion: reduceMotion
+      )
+    } else {
+      Text(line.text)
+        .font(.system(size: fontSize, weight: isCurrent ? .bold : .medium))
+        .foregroundStyle(isCurrent ? accentColor : Color.secondary)
+    }
+  }
+}
+
+private struct SmoothSyllableLineView: View {
+  let line: LyricLine
+  let nextLineStart: TimeInterval?
+  let targetTime: TimeInterval
+  let isPlaying: Bool
+  let fontSize: CGFloat
+  let alignment: HorizontalAlignment
+  let accentColor: Color
+  let syllableStyle: SyllableAnimationStyle
+  let reduceMotion: Bool
+
+  @State private var displayTime: TimeInterval = 0
+  @State private var lastAnchorDate: Date?
+  @State private var lineEnteredDate: Date?
+
+  var body: some View {
+    TimelineView(.animation(paused: !isPlaying)) { context in
+      let effectiveTime = computeEffectiveTime(now: context.date)
+      let entranceProgress = computeEntranceProgress(now: context.date)
+      SyllableCanvasLineView(
+        line: line,
+        nextLineStart: nextLineStart,
+        currentTime: effectiveTime,
+        entranceProgress: entranceProgress,
+        fontSize: fontSize,
+        alignment: alignment,
+        accentColor: accentColor,
+        syllableStyle: syllableStyle,
+        reduceMotion: reduceMotion
+      )
+    }
+    .onAppear {
+      displayTime = targetTime
+      lastAnchorDate = Date()
+      lineEnteredDate = Date()
+    }
+    .onChange(of: line.id) { _, _ in
+      displayTime = targetTime
+      lastAnchorDate = Date()
+      lineEnteredDate = Date()
+    }
+    .onChange(of: targetTime) { _, newTime in
+      if newTime < displayTime - 0.25 || newTime > displayTime + 1.5 {
+        displayTime = newTime
+      } else if newTime > displayTime {
+        displayTime = max(displayTime, newTime)
+      }
+      lastAnchorDate = Date()
+    }
+  }
+
+  private func computeEntranceProgress(now: Date) -> Double {
+    guard syllableStyle != .standard, !reduceMotion, let entered = lineEnteredDate else {
+      return 1.0
+    }
+    let elapsed = max(0, now.timeIntervalSince(entered))
+    let t = min(max(elapsed / 0.26, 0), 1)
+    return 1.0 - pow(1.0 - t, 3.0)
+  }
+
+  private func computeEffectiveTime(now: Date) -> TimeInterval {
+    guard isPlaying else { return targetTime }
+    let base = max(displayTime, targetTime)
+    guard let anchor = lastAnchorDate else { return base }
+    let dt = max(0, min(now.timeIntervalSince(anchor), 0.16))
+    let extrapolated = base + dt
+    let upperBound: TimeInterval = {
+      if let nextStart = nextLineStart, nextStart > targetTime {
+        return min(nextStart, targetTime + 0.65)
+      }
+      if let end = line.endTime, end > targetTime {
+        return min(end, targetTime + 0.65)
+      }
+      return targetTime + 0.45
+    }()
+    return min(extrapolated, upperBound)
+  }
+}
+
+private struct SyllableCanvasLineView: View {
+  let line: LyricLine
+  let nextLineStart: TimeInterval?
+  let currentTime: TimeInterval
+  let entranceProgress: Double
+  let fontSize: CGFloat
+  let alignment: HorizontalAlignment
+  let accentColor: Color
+  let syllableStyle: SyllableAnimationStyle
+  let reduceMotion: Bool
+
+  var body: some View {
+    let resolvedAccent = resolvedDisplayColor(accentColor)
+    let font = Font.system(size: fontSize, weight: .bold)
+    let baseColor = resolvedAccent.opacity(0.36)
+    let activeColor = resolvedAccent
+    let syllables = line.syllables
+    let isBouncing = syllableStyle == .bouncingNotes
+    let isGlowPulse = syllableStyle == .glowPulse
+    let usesRichSweep = isBouncing || isGlowPulse
+    let clampedEntrance = min(max(entranceProgress, 0), 1)
+    let lineSweepFront = computeLineSweepFront(syllables: syllables)
+
+    SyllableFlowLayout(
+      alignment: alignment,
+      lineSpacing: 4,
+      syllables: syllables
+    ) {
+      ForEach(Array(syllables.enumerated()), id: \.offset) { idx, syl in
+        let progress = syllableProgress(at: idx, in: syllables, smooth: usesRichSweep)
+        let isActiveSyllable = progress > 0.001 && progress < 0.999
+        let liftY: CGFloat = (isBouncing && !reduceMotion) ? (-2.2 * sin(progress * .pi)) : 0
+        let glowOpacity: Double = {
+          guard !reduceMotion else { return 0 }
+          if isGlowPulse {
+            if isActiveSyllable { return 0.52 * sin(progress * .pi) }
+            if progress >= 0.999 { return 0.10 }
+            return 0
+          }
+          if isBouncing && isActiveSyllable {
+            return 0.34 * sin(progress * .pi)
+          }
+          return 0
+        }()
+        let glowRadius: CGFloat = isGlowPulse ? 12 : (isBouncing ? 6 : 0)
+        let featherW: CGFloat = isGlowPulse ? 14 : (isBouncing ? 8 : 0)
+
+        SyllableHighlightTokenView(
+          text: syl.text,
+          progress: progress,
+          font: font,
+          baseColor: baseColor,
+          activeColor: activeColor,
+          glowColor: resolvedAccent,
+          glowOpacity: glowOpacity,
+          glowRadius: glowRadius,
+          featherWidth: featherW,
+          featherEdges: usesRichSweep,
+          continuousGlowSweep: isGlowPulse && !reduceMotion,
+          lineSweepFront: lineSweepFront,
+          syllableIndex: idx,
+          syllableCount: syllables.count
+        )
+        .offset(y: liftY)
+      }
+    }
+    .offset(y: (usesRichSweep && !reduceMotion) ? (1.0 - clampedEntrance) * 6 : 0)
+    .opacity((usesRichSweep && !reduceMotion) ? (0.55 + 0.45 * clampedEntrance) : 1.0)
+    .frame(maxWidth: .infinity, alignment: alignment == .center ? .center : .leading)
+    .fixedSize(horizontal: false, vertical: true)
+  }
+
+  private func computeLineSweepFront(syllables: [LyricSyllable]) -> Double {
+    guard !syllables.isEmpty else { return 0 }
+    var acc: Double = 0
+    for idx in syllables.indices {
+      let p = syllableProgress(at: idx, in: syllables, smooth: true)
+      acc += p
+      if p < 0.999 {
+        break
+      }
+    }
+    return min(max(acc / Double(syllables.count), 0), 1)
+  }
+
+  private func resolvedDisplayColor(_ color: Color) -> Color {
+    #if canImport(AppKit)
+    let nsColor = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(color)
+    return Color(
+      red: Double(nsColor.redComponent),
+      green: Double(nsColor.greenComponent),
+      blue: Double(nsColor.blueComponent),
+      opacity: Double(nsColor.alphaComponent)
+    )
+    #else
+    return color
+    #endif
+  }
+
+  private func syllableProgress(at index: Int, in syllables: [LyricSyllable], smooth: Bool) -> Double {
+    let syl = syllables[index]
+    let start = syl.start
+    let nextStart = index + 1 < syllables.count ? syllables[index + 1].start : nil
+    if let nextStart, currentTime >= nextStart {
+      return 1
+    }
+    let fallbackEnd = nextStart ?? nextLineStart ?? line.endTime ?? (start + 0.55)
+    let end = max(start + 0.08, syl.end ?? fallbackEnd)
+
+    if currentTime <= start { return 0 }
+    if currentTime >= end { return 1 }
+    let raw = (currentTime - start) / (end - start)
+    let clamped = min(max(raw, 0), 1)
+    if smooth {
+      return clamped * clamped * (3 - 2 * clamped)
+    }
+    return clamped
+  }
+}
+
+private struct SyllableHighlightTokenView: View {
+  let text: String
+  let progress: Double
+  let font: Font
+  let baseColor: Color
+  let activeColor: Color
+  let glowColor: Color
+  let glowOpacity: Double
+  let glowRadius: CGFloat
+  let featherWidth: CGFloat
+  let featherEdges: Bool
+  let continuousGlowSweep: Bool
+  let lineSweepFront: Double
+  let syllableIndex: Int
+  let syllableCount: Int
+
+  var body: some View {
+    let clampedP = min(max(progress, 0), 1)
+    let activeFeatherW: CGFloat = (featherEdges && clampedP > 0.02 && clampedP < 0.98) ? featherWidth : 0
+    let tokenRangeStart = syllableCount > 0 ? Double(syllableIndex) / Double(syllableCount) : 0
+    let tokenRangeEnd = syllableCount > 0 ? Double(syllableIndex + 1) / Double(syllableCount) : 1
+    let bandHalfWidth: Double = 0.14
+    let distToFront = abs(lineSweepFront - ((tokenRangeStart + tokenRangeEnd) * 0.5))
+    let continuousGlowStrength: Double = {
+      guard continuousGlowSweep, lineSweepFront > 0.005, lineSweepFront < 0.995 else { return 0 }
+      let falloff = max(0, 1.0 - distToFront / bandHalfWidth)
+      return (falloff * falloff) * 0.42
+    }()
+
+    ZStack(alignment: .leading) {
+      Text(text)
+        .font(font)
+        .foregroundStyle(baseColor)
+        .fixedSize(horizontal: true, vertical: true)
+
+      if continuousGlowStrength > 0.01 {
+        Text(text)
+          .font(font)
+          .foregroundStyle(.clear)
+          .shadow(color: glowColor.opacity(continuousGlowStrength), radius: 14, x: 0, y: 0)
+          .fixedSize(horizontal: true, vertical: true)
+          .allowsHitTesting(false)
+      }
+
+      if clampedP > 0 {
+        Text(text)
+          .font(font)
+          .foregroundStyle(activeColor)
+          .shadow(color: glowColor.opacity(glowOpacity), radius: glowRadius, x: 0, y: 0)
+          .fixedSize(horizontal: true, vertical: true)
+          .mask(alignment: .leading) {
+            if featherEdges {
+              GeometryReader { geo in
+                let totalW = geo.size.width
+                let fillW = totalW * clampedP
+                HStack(spacing: 0) {
+                  Rectangle()
+                    .frame(width: max(0, fillW - activeFeatherW * 0.5), height: geo.size.height + 24)
+                  if activeFeatherW > 0 {
+                    LinearGradient(
+                      stops: [
+                        .init(color: .white, location: 0.0),
+                        .init(color: .white.opacity(0.55), location: 0.55),
+                        .init(color: .clear, location: 1.0),
+                      ],
+                      startPoint: .leading,
+                      endPoint: .trailing
+                    )
+                    .frame(width: activeFeatherW, height: geo.size.height + 24)
+                  }
+                }
+                .offset(y: -12)
+              }
+            } else {
+              Rectangle()
+                .scaleEffect(x: clampedP, y: 1, anchor: .leading)
+            }
+          }
+      }
+    }
+  }
+}
+
+private struct SyllableFlowLayout: Layout {
+  let alignment: HorizontalAlignment
+  let lineSpacing: CGFloat
+  let syllables: [LyricSyllable]
+
+  func sizeThatFits(
+    proposal: ProposedViewSize,
+    subviews: Subviews,
+    cache: inout ()
+  ) -> CGSize {
+    let wrapWidth = effectiveWrapWidth(proposalWidth: proposal.width)
+    let rows = computeRows(maxWidth: wrapWidth, subviews: subviews)
+    guard !rows.isEmpty else { return CGSize(width: wrapWidth, height: 0) }
+    let totalHeight = rows.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(rows.count - 1, 0))
+    return CGSize(width: ceil(wrapWidth), height: ceil(totalHeight))
+  }
+
+  func placeSubviews(
+    in bounds: CGRect,
+    proposal: ProposedViewSize,
+    subviews: Subviews,
+    cache: inout ()
+  ) {
+    let wrapWidth = effectiveWrapWidth(proposalWidth: bounds.width)
+    let rows = computeRows(maxWidth: wrapWidth, subviews: subviews)
+    var y = bounds.minY
+    for (rowIdx, row) in rows.enumerated() {
+      if rowIdx > 0 { y += lineSpacing }
+      let rowWidth = row.width
+      var x: CGFloat = {
+        switch alignment {
+        case .center:
+          return bounds.minX + max(0, (bounds.width - rowWidth) / 2)
+        case .trailing:
+          return bounds.maxX - rowWidth
+        default:
+          return bounds.minX
+        }
+      }()
+      for item in row.items {
+        let size = CGSize(width: item.width, height: item.height)
+        subviews[item.index].place(
+          at: CGPoint(x: x, y: y + (row.height - size.height) / 2),
+          proposal: ProposedViewSize(width: size.width, height: size.height)
+        )
+        x += size.width
+      }
+      y += row.height
+    }
+  }
+
+  private func effectiveWrapWidth(proposalWidth: CGFloat?) -> CGFloat {
+    if let w = proposalWidth, w.isFinite, w > 40 {
+      return max(40, w)
+    }
+    return 320
+  }
+
+  private struct RowItem {
+    let index: Int
+    let width: CGFloat
+    let height: CGFloat
+  }
+
+  private struct Row {
+    var items: [RowItem] = []
+    var width: CGFloat = 0
+    var height: CGFloat = 0
+  }
+
+  private func computeRows(maxWidth: CGFloat, subviews: Subviews) -> [Row] {
+    guard !subviews.isEmpty else { return [] }
+    let sizes: [CGSize] = subviews.map { $0.sizeThatFits(.unspecified) }
+
+    var groups: [[Int]] = []
+    var i = 0
+    while i < sizes.count {
+      var end = i + 1
+      let startsSpace = i < syllables.count && (syllables[i].text.first?.isWhitespace == true)
+      if !startsSpace {
+        while end < syllables.count {
+          let t = syllables[end].text
+          if t.first?.isWhitespace == true || t.first?.isNewline == true {
+            break
+          }
+          end += 1
+        }
+      }
+      groups.append(Array(i..<end))
+      i = end
+    }
+
+    var rows: [Row] = []
+    var current = Row()
+
+    for group in groups {
+      let groupWidth = group.reduce(0) { $0 + sizes[$1].width }
+      let groupHeight = group.map { sizes[$0].height }.max() ?? 0
+
+      if groupWidth > maxWidth && group.count > 1 {
+        for idx in group {
+          let w = sizes[idx].width
+          let h = sizes[idx].height
+          if !current.items.isEmpty && (current.width + w) > maxWidth {
+            rows.append(current)
+            current = Row()
+          }
+          current.items.append(RowItem(index: idx, width: w, height: h))
+          current.width += w
+          current.height = max(current.height, h)
+        }
+        continue
+      }
+
+      if !current.items.isEmpty && (current.width + groupWidth) > maxWidth {
+        rows.append(current)
+        current = Row()
+      }
+      for idx in group {
+        current.items.append(RowItem(index: idx, width: sizes[idx].width, height: sizes[idx].height))
+      }
+      current.width += groupWidth
+      current.height = max(current.height, groupHeight)
+    }
+
+    if !current.items.isEmpty {
+      rows.append(current)
+    }
+    return rows
+  }
+}
 extension View {
   @ViewBuilder
   fileprivate func applySyncLyricsCircleGlass(accentColor: Color) -> some View {

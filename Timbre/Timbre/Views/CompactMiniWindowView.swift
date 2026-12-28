@@ -1124,30 +1124,40 @@ struct CompactMiniWindowView: View {
 
   private var drawerSwitcher: some View {
     let activePanel = expandedPanel ?? lastSidePanel
-    let isLyrics = activePanel == .lyrics
-    let isQueue = activePanel == .queue
     let closePanel = {
       if let current = expandedPanel {
         togglePanel(current)
       }
     }
 
-    return ZStack {
-      drawerContent(for: .lyrics, onDone: closePanel)
-        .padding(.horizontal, 8)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .opacity(isLyrics ? 1 : 0)
-        .offset(x: reduceMotion ? 0 : (isLyrics ? 0 : -TimbreMotion.peerSlideOffset))
-        .allowsHitTesting(isLyrics)
-        .accessibilityHidden(!isLyrics)
-
-      drawerContent(for: .queue, onDone: closePanel)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .opacity(isQueue ? 1 : 0)
-        .offset(x: reduceMotion ? 0 : (isQueue ? 0 : TimbreMotion.peerSlideOffset))
-        .allowsHitTesting(isQueue)
-        .accessibilityHidden(!isQueue)
+    return Group {
+      switch activePanel {
+      case .lyrics:
+        drawerContent(for: .lyrics, onDone: closePanel)
+          .padding(.horizontal, 8)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .transition(
+            reduceMotion
+              ? .opacity
+              : .asymmetric(
+                insertion: .opacity.combined(with: .offset(x: -TimbreMotion.peerSlideOffset * 0.45)),
+                removal: .opacity
+              )
+          )
+      case .queue:
+        drawerContent(for: .queue, onDone: closePanel)
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .transition(
+            reduceMotion
+              ? .opacity
+              : .asymmetric(
+                insertion: .opacity.combined(with: .offset(x: TimbreMotion.peerSlideOffset * 0.45)),
+                removal: .opacity
+              )
+          )
+      }
     }
+    .id(activePanel)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .clipped()
     .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: activePanel)

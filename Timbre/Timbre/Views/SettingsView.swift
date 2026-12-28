@@ -30,6 +30,7 @@ struct SettingsView: View {
   @State private var relocatingRootID: UUID?
   @State private var folderImportError: String?
   @State private var lyricsPreferences = LyricsPreferencesStore()
+  @AppStorage(SyllableAnimationStyle.storageKey) private var syllableAnimationRaw = SyllableAnimationStyle.standard.rawValue
 
   @State private var draftFontSize: Double?
   @State private var isEditingFontSize = false
@@ -147,6 +148,18 @@ struct SettingsView: View {
           .font(.subheadline.weight(.medium))
         Picker(L10n.tr("Lyrics Animation"), selection: lyricsAnimationBinding) {
           ForEach(LyricsAnimationStyle.allCases) { style in
+            Text(style.title).tag(style)
+          }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+      }
+
+      VStack(alignment: .leading, spacing: 6) {
+        Text(L10n.tr("Syllable Animation"))
+          .font(.subheadline.weight(.medium))
+        Picker(L10n.tr("Syllable Animation"), selection: syllableAnimationBinding) {
+          ForEach(SyllableAnimationStyle.allCases) { style in
             Text(style.title).tag(style)
           }
         }
@@ -657,6 +670,20 @@ struct SettingsView: View {
     Binding(
       get: { themeManager.settings.lyricsAnimationStyle },
       set: { themeManager.setLyricsAnimationStyle($0) }
+    )
+  }
+
+  private var syllableAnimationBinding: Binding<SyllableAnimationStyle> {
+    Binding(
+      get: { SyllableAnimationStyle(rawValue: syllableAnimationRaw) ?? .standard },
+      set: { newValue in
+        syllableAnimationRaw = newValue.rawValue
+        UserDefaults.standard.set(newValue.rawValue, forKey: SyllableAnimationStyle.storageKey)
+        NotificationCenter.default.post(
+          name: .timbreSyllableAnimationStyleDidChange,
+          object: newValue.rawValue
+        )
+      }
     )
   }
 

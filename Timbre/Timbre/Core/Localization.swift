@@ -456,6 +456,9 @@ enum L10n {
     "Jelly Wave": "果冻波浪",
     "Smooth Breath": "平滑呼吸",
     "Spring Slide": "弹性滑入",
+    "Syllable Animation": "逐字动画",
+    "Bouncing Notes": "跳动音符",
+    "Soft Glow": "柔光掠影",
     "Hide Translation": "隐藏翻译",
     "Show Translation": "显示翻译",
 

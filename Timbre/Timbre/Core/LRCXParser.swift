@@ -79,6 +79,14 @@ enum LRCXParser {
       }
     }
 
+    for i in 0..<lines.count {
+      if lines[i].endTime == nil, i + 1 < lines.count, let nextStart = lines[i + 1].time,
+        let curStart = lines[i].time, nextStart > curStart
+      {
+        lines[i].endTime = nextStart
+      }
+    }
+
     let hasTimed = lines.contains { $0.time != nil }
     return Lyrics(lines: lines, isTimed: hasTimed)
   }

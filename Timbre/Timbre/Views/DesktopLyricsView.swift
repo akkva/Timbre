@@ -45,6 +45,13 @@ struct DesktopLyricsView: View {
     return lyrics.lines.first
   }
 
+  private var nextLineStart: TimeInterval? {
+    guard let lyrics, let idx = activeIndex, idx + 1 < lyrics.lines.count else {
+      return nil
+    }
+    return lyrics.lines[idx + 1].time
+  }
+
   private var currentLineText: String {
     guard let track = player.currentTrack else { return "" }
     guard let currentLine else { return track.title }
@@ -116,6 +123,9 @@ struct DesktopLyricsView: View {
           primaryText: currentLineText.isEmpty ? "♪" : currentLineText,
           syllables: currentSyllables,
           currentTime: player.currentTime,
+          nextLineStart: nextLineStart,
+          lineEndTime: currentLine?.endTime,
+          isPlaying: player.isPlaying,
           secondaryText: nextLineText,
           lineKey: lyricAnimationKey,
           fontSize: settings.fontSize,
@@ -128,6 +138,9 @@ struct DesktopLyricsView: View {
           primaryText: currentLineText.isEmpty ? "♪" : currentLineText,
           syllables: currentSyllables,
           currentTime: player.currentTime,
+          nextLineStart: nextLineStart,
+          lineEndTime: currentLine?.endTime,
+          isPlaying: player.isPlaying,
           secondaryText: nextLineText,
           lineKey: lyricAnimationKey,
           fontSize: settings.fontSize,
@@ -140,6 +153,9 @@ struct DesktopLyricsView: View {
           primaryText: currentLineText.isEmpty ? "♪" : currentLineText,
           syllables: currentSyllables,
           currentTime: player.currentTime,
+          nextLineStart: nextLineStart,
+          lineEndTime: currentLine?.endTime,
+          isPlaying: player.isPlaying,
           secondaryText: nextLineText,
           lineKey: lyricAnimationKey,
           fontSize: settings.fontSize,
@@ -154,6 +170,9 @@ struct DesktopLyricsView: View {
               text: currentLineText.isEmpty ? "♪" : currentLineText,
               syllables: currentSyllables,
               currentTime: player.currentTime,
+              nextLineStart: nextLineStart,
+              lineEndTime: currentLine?.endTime,
+              isPlaying: player.isPlaying,
               fontSize: settings.fontSize,
               accentColor: themeManager.accentColor,
               alignment: settings.alignment
@@ -308,29 +327,263 @@ private struct DesktopPrimaryLyricText: View {
   let text: String
   let syllables: [LyricSyllable]
   let currentTime: TimeInterval
+  let nextLineStart: TimeInterval?
+  let lineEndTime: TimeInterval?
+  let isPlaying: Bool
   let fontSize: CGFloat
   let accentColor: Color
   let alignment: DesktopLyricsAlignment
 
-  private var renderedText: Text {
-    guard !syllables.isEmpty, text != "♪" else {
-      return Text(text).foregroundStyle(accentColor)
+  var body: some View {
+    if syllables.isEmpty || text == "♪" {
+      Text(text)
+        .font(.system(size: fontSize, weight: .bold))
+        .foregroundStyle(accentColor)
+        .shadow(color: .black.opacity(0.8), radius: 5, y: 1)
+        .fixedSize(horizontal: false, vertical: true)
+        .multilineTextAlignment(alignment.textAlignment)
+        .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+    } else {
+      DesktopSmoothSyllableCanvasView(
+        text: text,
+        syllables: syllables,
+        targetTime: currentTime,
+        nextLineStart: nextLineStart,
+        lineEndTime: lineEndTime,
+        isPlaying: isPlaying,
+        fontSize: fontSize,
+        accentColor: accentColor,
+        alignment: alignment
+      )
     }
-    return syllables.reduce(Text("")) { partial, syllable in
-      let sung = currentTime >= syllable.start
-      let piece = Text(syllable.text)
-        .foregroundStyle(sung ? accentColor : Color.white.opacity(0.62))
-      return partial + piece
+  }
+}
+
+private struct DesktopSmoothSyllableCanvasView: View {
+  let text: String
+  let syllables: [LyricSyllable]
+  let targetTime: TimeInterval
+  let nextLineStart: TimeInterval?
+  let lineEndTime: TimeInterval?
+  let isPlaying: Bool
+  let fontSize: CGFloat
+  let accentColor: Color
+  let alignment: DesktopLyricsAlignment
+
+  @State private var displayTime: TimeInterval = 0
+  @State private var lastAnchorDate: Date?
+
+  var body: some View {
+    TimelineView(.animation(paused: !isPlaying)) { context in
+      let effectiveTime = computeEffectiveTime(now: context.date)
+      DesktopSyllableCanvasLineView(
+        text: text,
+        syllables: syllables,
+        currentTime: effectiveTime,
+        nextLineStart: nextLineStart,
+        lineEndTime: lineEndTime,
+        fontSize: fontSize,
+        accentColor: accentColor,
+        alignment: alignment
+      )
+    }
+    .onAppear {
+      displayTime = targetTime
+      lastAnchorDate = Date()
+    }
+    .onChange(of: text) { _, _ in
+      displayTime = targetTime
+      lastAnchorDate = nil
+    }
+    .onChange(of: targetTime) { _, newTime in
+      if newTime < displayTime - 0.25 || newTime > displayTime + 1.5 {
+        displayTime = newTime
+      } else if newTime > displayTime {
+        displayTime = max(displayTime, newTime)
+      }
+      lastAnchorDate = Date()
     }
   }
 
+  private func computeEffectiveTime(now: Date) -> TimeInterval {
+    guard isPlaying else { return targetTime }
+    let base = max(displayTime, targetTime)
+    guard let anchor = lastAnchorDate else { return base }
+    let dt = max(0, min(now.timeIntervalSince(anchor), 0.16))
+    let extrapolated = base + dt
+    let upperBound: TimeInterval = {
+      if let nextStart = nextLineStart, nextStart > targetTime {
+        return min(nextStart, targetTime + 0.65)
+      }
+      if let end = lineEndTime, end > targetTime {
+        return min(end, targetTime + 0.65)
+      }
+      return targetTime + 0.45
+    }()
+    return min(extrapolated, upperBound)
+  }
+}
+
+private struct DesktopSyllableCanvasLineView: View {
+  let text: String
+  let syllables: [LyricSyllable]
+  let currentTime: TimeInterval
+  let nextLineStart: TimeInterval?
+  let lineEndTime: TimeInterval?
+  let fontSize: CGFloat
+  let accentColor: Color
+  let alignment: DesktopLyricsAlignment
+
+  @State private var measuredHeight: CGFloat = 0
+
+  @AppStorage(SyllableAnimationStyle.storageKey) private var syllableStyleRaw = SyllableAnimationStyle.standard.rawValue
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
   var body: some View {
-    renderedText
-      .font(.system(size: fontSize, weight: .bold))
-      .shadow(color: .black.opacity(0.8), radius: 5, y: 1)
-      .fixedSize(horizontal: false, vertical: true)
-      .multilineTextAlignment(alignment.textAlignment)
-      .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+    let resolvedAccent = resolvedDisplayColor(accentColor)
+    let font = Font.system(size: fontSize, weight: .bold)
+    let baseColor = Color.white.opacity(0.62)
+    let activeColor = resolvedAccent
+    let targetHeight = measuredHeight > 0 ? measuredHeight : ceil(fontSize * 1.32)
+    let style = SyllableAnimationStyle(rawValue: syllableStyleRaw) ?? .standard
+    let isBouncing = style == .bouncingNotes
+
+    Canvas { context, size in
+      guard !syllables.isEmpty else { return }
+      let usableWidth = max(40, size.width - 4)
+
+      struct PlacedToken {
+        let index: Int
+        let text: String
+        let rect: CGRect
+        let progress: Double
+      }
+
+      var placed: [PlacedToken] = []
+      var rowTokens: [(index: Int, text: String, size: CGSize, progress: Double)] = []
+      var rowWidth: CGFloat = 0
+      let lineSpacing: CGFloat = isBouncing ? 7 : 4
+
+      for (idx, syl) in syllables.enumerated() {
+        let resolved = context.resolve(Text(syl.text).font(font))
+        let tokSize = resolved.measure(in: CGSize(width: usableWidth, height: .greatestFiniteMagnitude))
+        let progress = syllableProgress(at: idx, in: syllables, smooth: isBouncing)
+
+        if !rowTokens.isEmpty && (rowWidth + tokSize.width) > usableWidth {
+          appendRow(rowTokens, width: rowWidth)
+          rowTokens = [(idx, syl.text, tokSize, progress)]
+          rowWidth = tokSize.width
+        } else {
+          rowTokens.append((idx, syl.text, tokSize, progress))
+          rowWidth += tokSize.width
+        }
+      }
+      if !rowTokens.isEmpty {
+        appendRow(rowTokens, width: rowWidth)
+      }
+
+      let totalHeight = (placed.last?.rect.maxY ?? (fontSize * 1.25)) + 2
+      if abs(totalHeight - measuredHeight) > 0.5 {
+        DispatchQueue.main.async {
+          if abs(totalHeight - measuredHeight) > 0.5 {
+            measuredHeight = ceil(totalHeight)
+          }
+        }
+      }
+
+      func appendRow(_ tokens: [(index: Int, text: String, size: CGSize, progress: Double)], width: CGFloat) {
+        let yTop = placed.last?.rect.maxY ?? 0
+        let y = (placed.isEmpty ? 2 : yTop + lineSpacing)
+        let rowHeight = tokens.map(\.size.height).max() ?? fontSize
+        var x: CGFloat = {
+          switch alignment {
+          case .center:
+            return max(0, (size.width - width) / 2)
+          case .trailing:
+            return max(0, size.width - width)
+          default:
+            return 0
+          }
+        }()
+        for t in tokens {
+          let rect = CGRect(x: x, y: y + (rowHeight - t.size.height) / 2, width: t.size.width, height: t.size.height)
+          placed.append(PlacedToken(index: t.index, text: t.text, rect: rect, progress: t.progress))
+          x += t.size.width
+        }
+      }
+
+      for token in placed {
+        let clampedP = min(max(token.progress, 0), 1)
+        let isActiveSyllable = clampedP > 0.001 && clampedP < 0.999
+        let liftY: CGFloat = (isBouncing && !reduceMotion) ? (-2.4 * sin(clampedP * .pi)) : 0
+        let drawCenter = CGPoint(x: token.rect.midX, y: token.rect.midY + liftY)
+
+        let resolvedBase = context.resolve(Text(token.text).font(font).foregroundColor(baseColor))
+        context.draw(resolvedBase, at: drawCenter, anchor: .center)
+
+        if isBouncing && !reduceMotion && isActiveSyllable {
+          var bounceCtx = context
+          bounceCtx.addFilter(.shadow(color: resolvedAccent.opacity(0.32 * sin(clampedP * .pi)), radius: 6, x: 0, y: 0))
+          let bounceText = bounceCtx.resolve(Text(token.text).font(font).foregroundColor(resolvedAccent))
+          bounceCtx.draw(bounceText, at: drawCenter, anchor: .center)
+        }
+
+        if clampedP > 0 {
+          let fillWidth = token.rect.width * clampedP
+          let tailPad: CGFloat = clampedP >= 0.999 ? 2.0 : 0.75
+          let clipRect = CGRect(
+            x: token.rect.minX - 1.0,
+            y: token.rect.minY + liftY - 3,
+            width: max(0, fillWidth + tailPad),
+            height: token.rect.height + 6
+          )
+          var activeCtx = context
+          activeCtx.clip(to: Path(clipRect))
+          let resolvedActive = context.resolve(Text(token.text).font(font).foregroundColor(activeColor))
+          activeCtx.draw(resolvedActive, at: drawCenter, anchor: .center)
+        }
+      }
+    }
+    .shadow(color: .black.opacity(0.8), radius: 5, y: 1)
+    .frame(maxWidth: .infinity)
+    .frame(height: targetHeight)
+    .onChange(of: text) { _, _ in
+      measuredHeight = 0
+    }
+  }
+
+  private func resolvedDisplayColor(_ color: Color) -> Color {
+    #if canImport(AppKit)
+    let nsColor = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(color)
+    return Color(
+      red: Double(nsColor.redComponent),
+      green: Double(nsColor.greenComponent),
+      blue: Double(nsColor.blueComponent),
+      opacity: Double(nsColor.alphaComponent)
+    )
+    #else
+    return color
+    #endif
+  }
+
+  private func syllableProgress(at index: Int, in syllables: [LyricSyllable], smooth: Bool = false) -> Double {
+    let syl = syllables[index]
+    let start = syl.start
+    let nextStart = index + 1 < syllables.count ? syllables[index + 1].start : nil
+    if let nextStart, currentTime >= nextStart {
+      return 1
+    }
+    let fallbackEnd = nextStart ?? nextLineStart ?? lineEndTime ?? (start + 0.55)
+    let end = max(start + 0.08, syl.end ?? fallbackEnd)
+
+    if currentTime <= start { return 0 }
+    if currentTime >= end { return 1 }
+    let raw = (currentTime - start) / (end - start)
+    let clamped = min(max(raw, 0), 1)
+    if smooth {
+      return clamped * clamped * (3 - 2 * clamped)
+    }
+    return clamped
   }
 }
 
@@ -338,6 +591,9 @@ private struct DualFlipLyricsSlots: View {
   let primaryText: String
   let syllables: [LyricSyllable]
   let currentTime: TimeInterval
+  let nextLineStart: TimeInterval?
+  let lineEndTime: TimeInterval?
+  let isPlaying: Bool
   let secondaryText: String?
   let lineKey: String
   let fontSize: CGFloat
@@ -355,6 +611,9 @@ private struct DualFlipLyricsSlots: View {
         text: primaryText,
         syllables: syllables,
         currentTime: currentTime,
+        nextLineStart: nextLineStart,
+        lineEndTime: lineEndTime,
+        isPlaying: isPlaying,
         fontSize: fontSize,
         accentColor: accentColor,
         alignment: alignment
@@ -407,6 +666,9 @@ private struct DualFadeLyricsView: View {
   let primaryText: String
   let syllables: [LyricSyllable]
   let currentTime: TimeInterval
+  let nextLineStart: TimeInterval?
+  let lineEndTime: TimeInterval?
+  let isPlaying: Bool
   let secondaryText: String?
   let lineKey: String
   let fontSize: CGFloat
@@ -459,6 +721,9 @@ private struct DualFadeLyricsView: View {
           text: currentPrimary.isEmpty ? "♪" : currentPrimary,
           syllables: syllables,
           currentTime: currentTime,
+          nextLineStart: nextLineStart,
+          lineEndTime: lineEndTime,
+          isPlaying: isPlaying,
           fontSize: fontSize,
           accentColor: accentColor,
           alignment: alignment
@@ -585,6 +850,9 @@ private struct DualSlideUpRollLyricsView: View {
   let primaryText: String
   let syllables: [LyricSyllable]
   let currentTime: TimeInterval
+  let nextLineStart: TimeInterval?
+  let lineEndTime: TimeInterval?
+  let isPlaying: Bool
   let secondaryText: String?
   let lineKey: String
   let fontSize: CGFloat
@@ -627,6 +895,9 @@ private struct DualSlideUpRollLyricsView: View {
           text: displayedPrimary.isEmpty ? "♪" : displayedPrimary,
           syllables: syllables,
           currentTime: currentTime,
+          nextLineStart: nextLineStart,
+          lineEndTime: lineEndTime,
+          isPlaying: isPlaying,
           fontSize: fontSize,
           accentColor: accentColor,
           alignment: alignment
