@@ -60,15 +60,33 @@ private struct WindowAccessor: NSViewRepresentable {
   }
 
   func updateNSView(_ nsView: NSView, context: Context) {
-    DispatchQueue.main.async {
-      onWindow(nsView.window)
+    let currentWindow = nsView.window
+    if context.coordinator.lastWindow !== currentWindow {
+      context.coordinator.lastWindow = currentWindow
+      DispatchQueue.main.async {
+        onWindow(currentWindow)
+      }
     }
+  }
+
+  func makeCoordinator() -> Coordinator {
+    Coordinator()
+  }
+
+  final class Coordinator {
+    weak var lastWindow: NSWindow?
   }
 }
 
 private enum TitlebarSeparatorHider {
+  private static var lastAppliedSignatureByWindow: [ObjectIdentifier: Int] = [:]
+
   static func hideSeparators(in window: NSWindow?) {
     guard let window else { return }
+    let key = ObjectIdentifier(window)
+    let isFullScreen = window.styleMask.contains(.fullScreen)
+    let signature = hashWindowChromeSignature(window: window, isFullScreen: isFullScreen)
+
     window.titlebarSeparatorStyle = .none
 
     var roots: [NSView] = []
@@ -81,6 +99,17 @@ private enum TitlebarSeparatorHider {
     for root in roots {
       walkSubviews(of: root)
     }
+    lastAppliedSignatureByWindow[key] = signature
+  }
+
+  private static func hashWindowChromeSignature(window: NSWindow, isFullScreen: Bool) -> Int {
+    var hasher = Hasher()
+    hasher.combine(isFullScreen)
+    hasher.combine(window.toolbar?.isVisible ?? false)
+    if let subviews = window.contentView?.superview?.subviews {
+      hasher.combine(subviews.count)
+    }
+    return hasher.finalize()
   }
 
   private static func walkSubviews(of view: NSView) {
@@ -94,8 +123,8 @@ private enum TitlebarSeparatorHider {
         && subview.frame.minY < 140
 
       if isSeparatorClass || isThinHorizontalLine {
-        subview.isHidden = true
-        subview.alphaValue = 0
+        if !subview.isHidden { subview.isHidden = true }
+        if subview.alphaValue != 0 { subview.alphaValue = 0 }
       }
       walkSubviews(of: subview)
     }
@@ -136,16 +165,30 @@ private final class HiddenChromeRecord {
 
 private enum ToolbarItemsVisibilityController {
   private static var recordsByWindow: [ObjectIdentifier: [HiddenChromeRecord]] = [:]
+  private static var hiddenStateByWindow: [ObjectIdentifier: Bool] = [:]
 
   static func setItemsHidden(_ hidden: Bool, in window: NSWindow?) {
     guard let window else { return }
     let key = ObjectIdentifier(window)
 
+    if hiddenStateByWindow[key] == hidden {
+      if hidden {
+        sweepNewItems(in: window, key: key)
+      }
+      return
+    }
+
     if !hidden {
+      hiddenStateByWindow[key] = false
       restore(for: window, key: key)
       return
     }
 
+    hiddenStateByWindow[key] = true
+    sweepNewItems(in: window, key: key)
+  }
+
+  private static func sweepNewItems(in window: NSWindow, key: ObjectIdentifier) {
     guard let containerView = window.contentView?.superview else { return }
     let trafficButtons: Set<ObjectIdentifier> = Set(
       [.closeButton, .miniaturizeButton, .zoomButton].compactMap { type in
@@ -168,8 +211,8 @@ private enum ToolbarItemsVisibilityController {
           )
         )
       }
-      view.alphaValue = 0
-      view.isHidden = true
+      if view.alphaValue != 0 { view.alphaValue = 0 }
+      if !view.isHidden { view.isHidden = true }
     }
 
     func containsTrafficLight(_ view: NSView) -> Bool {
@@ -271,8 +314,12 @@ private enum FullscreenToolbarController {
       }
       states[key] = state
 
-      window.titleVisibility = .hidden
-      window.titlebarAppearsTransparent = true
+      if window.titleVisibility != .hidden {
+        window.titleVisibility = .hidden
+      }
+      if !window.titlebarAppearsTransparent {
+        window.titlebarAppearsTransparent = true
+      }
       if let toolbar = window.toolbar, toolbar.isVisible {
         toolbar.isVisible = false
       }
@@ -283,20 +330,26 @@ private enum FullscreenToolbarController {
 
   private static func setStandardButtonsHidden(_ hidden: Bool, in window: NSWindow) {
     for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-      window.standardWindowButton(type)?.isHidden = hidden
+      if let btn = window.standardWindowButton(type), btn.isHidden != hidden {
+        btn.isHidden = hidden
+      }
     }
   }
 
   private static func restore(for window: NSWindow, key: ObjectIdentifier) {
     setStandardButtonsHidden(false, in: window)
     guard let state = states.removeValue(forKey: key) else { return }
-    if let titleVisibility = state.titleVisibility {
+    if let titleVisibility = state.titleVisibility, window.titleVisibility != titleVisibility {
       window.titleVisibility = titleVisibility
     }
-    if let transparent = state.titlebarAppearsTransparent {
+    if let transparent = state.titlebarAppearsTransparent,
+      window.titlebarAppearsTransparent != transparent
+    {
       window.titlebarAppearsTransparent = transparent
     }
-    if let toolbar = window.toolbar, let wasVisible = state.toolbarWasVisible {
+    if let toolbar = window.toolbar, let wasVisible = state.toolbarWasVisible,
+      toolbar.isVisible != wasVisible
+    {
       toolbar.isVisible = wasVisible
     }
   }
@@ -307,43 +360,44 @@ private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
   let transitionActive: Bool
 
   @State private var hostWindow: NSWindow?
+  @State private var pendingSyncTask: Task<Void, Never>?
 
   func body(content: Content) -> some View {
     content
       .background {
         WindowAccessor { window in
-          if let window, window !== hostWindow {
-            if overlayVisible {
-              ToolbarItemsVisibilityController.setItemsHidden(false, in: hostWindow)
-            }
-            hostWindow = window
+          guard let window, window !== hostWindow else { return }
+          if overlayVisible {
+            ToolbarItemsVisibilityController.setItemsHidden(false, in: hostWindow)
           }
-          syncWindowChrome()
+          hostWindow = window
+          scheduleWindowChromeSync(delayMs: 0)
         }
       }
       .onAppear {
-        syncWindowChrome()
+        scheduleWindowChromeSync(delayMs: 0)
       }
       .onDisappear {
+        pendingSyncTask?.cancel()
         let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
         ToolbarItemsVisibilityController.setItemsHidden(false, in: target)
         FullscreenToolbarController.apply(hideToolbar: false, in: target)
       }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
         if let window = note.object as? NSWindow, hostWindow == nil || window === hostWindow {
-          syncWindowChrome()
+          scheduleWindowChromeSync(delayMs: 0)
         }
       }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
         if let window = note.object as? NSWindow, hostWindow == nil || window === hostWindow {
-          syncWindowChrome()
+          scheduleWindowChromeSync(delayMs: 0)
         }
       }
       .onChange(of: overlayVisible) { _, _ in
-        syncWindowChrome()
+        scheduleWindowChromeSync(delayMs: 0)
       }
       .onChange(of: transitionActive) { _, isActive in
-        syncWindowChrome()
+        scheduleWindowChromeSync(delayMs: 0)
         if !isActive {
           let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
           TitlebarSeparatorHider.refreshSplitCursorRects(in: target)
@@ -358,17 +412,22 @@ private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
     FullscreenToolbarController.apply(hideToolbar: overlayVisible, in: window)
   }
 
-  private func syncWindowChrome() {
-    let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
-    applyChrome(to: target)
-    DispatchQueue.main.async {
-      let resolved = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
-      applyChrome(to: resolved)
-    }
-    if transitionActive {
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.36) {
-        let resolved = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
-        applyChrome(to: resolved)
+  private func scheduleWindowChromeSync(delayMs: UInt64) {
+    pendingSyncTask?.cancel()
+    let desiredOverlay = overlayVisible
+    let desiredTransition = transitionActive
+    pendingSyncTask = Task { @MainActor in
+      if delayMs > 0 {
+        try? await Task.sleep(for: .milliseconds(delayMs))
+        guard !Task.isCancelled else { return }
+      }
+      let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+      guard let target else { return }
+      TitlebarSeparatorHider.hideSeparators(in: target)
+      ToolbarItemsVisibilityController.setItemsHidden(desiredOverlay, in: target)
+      FullscreenToolbarController.apply(hideToolbar: desiredOverlay, in: target)
+      if !desiredTransition {
+        TitlebarSeparatorHider.refreshSplitCursorRects(in: target)
       }
     }
   }
@@ -458,7 +517,7 @@ struct RootView: View {
     }
 
     transitionResetTask = Task { @MainActor in
-      let resetMs: UInt64 = presented ? 440 : 400
+      let resetMs: UInt64 = presented ? 420 : 380
       try? await Task.sleep(for: .milliseconds(resetMs))
       guard !Task.isCancelled, generation == transitionGeneration else { return }
       var resetTx = Transaction()
@@ -481,7 +540,7 @@ struct RootView: View {
   }
 
   private func syncResolvedLayout(for size: CGSize) {
-    if size.height.isFinite, size.height > 0 {
+    if size.height.isFinite, size.height > 0, !isPlayerTransitionActive {
       overlayHeight = size.height
     }
     guard fixedLayout == nil else {
