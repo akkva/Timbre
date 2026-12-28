@@ -96,6 +96,55 @@ private enum NamedQueuePlaybackHelper {
   }
 }
 
+private struct CompactPlayShuffleIconButtons: View {
+  let ids: [String]
+  let queueName: String
+
+  @Environment(PlayerController.self) private var player
+  @Environment(\.themeManager) private var themeManager
+
+  private var isPlayingThisQueue: Bool {
+    NamedQueuePlaybackHelper.isPlayingQueue(player: player, ids: ids, queueName: queueName)
+  }
+
+  var body: some View {
+    HStack(spacing: 8) {
+      Button {
+        NamedQueuePlaybackHelper.togglePlayPauseOrStart(
+          player: player,
+          ids: ids,
+          queueName: queueName
+        )
+      } label: {
+        Image(systemName: isPlayingThisQueue ? "pause.fill" : "play.fill")
+          .font(.subheadline.weight(.semibold))
+          .frame(width: 28, height: 28)
+          .background(themeManager.accentColor, in: Circle())
+          .foregroundStyle(themeManager.prominentAccentForegroundColor)
+      }
+      .buttonStyle(.plain)
+      .disabled(ids.isEmpty)
+      .help(L10n.tr(isPlayingThisQueue ? "Pause" : "Play"))
+      .accessibilityLabel(L10n.tr(isPlayingThisQueue ? "Pause" : "Play"))
+
+      Button {
+        let start = Int.random(in: 0..<max(ids.count, 1))
+        player.playInNamedQueue(ids, name: queueName, startAt: start, shuffle: true)
+      } label: {
+        Image(systemName: "shuffle")
+          .font(.subheadline.weight(.semibold))
+          .frame(width: 28, height: 28)
+          .background(Color.secondary.opacity(0.22), in: Circle())
+          .foregroundStyle(.primary)
+      }
+      .buttonStyle(.plain)
+      .disabled(ids.isEmpty)
+      .help(L10n.tr("Shuffle"))
+      .accessibilityLabel(L10n.tr("Shuffle"))
+    }
+  }
+}
+
 private struct UnifiedPlayShuffleCapsuleRow: View {
   let ids: [String]
   let queueName: String
@@ -1410,13 +1459,20 @@ struct DetailHeroButtonLabel: View {
 
 struct DetailScrollOffsetModifier: ViewModifier {
   @Binding var scrollOffset: CGFloat
+  var maxTrackedOffset: CGFloat = 240
 
   func body(content: Content) -> some View {
     if #available(macOS 15.0, *) {
       content.onScrollGeometryChange(for: CGFloat.self) { geometry in
-        max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+        let raw = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+        if raw >= maxTrackedOffset {
+          return maxTrackedOffset
+        }
+        return (raw * 2).rounded() / 2
       } action: { _, newOffset in
-        scrollOffset = newOffset
+        if scrollOffset != newOffset {
+          scrollOffset = newOffset
+        }
       }
     } else {
       content
@@ -1557,6 +1613,7 @@ private struct StickyDetailHeader<Accessory: View>: View {
   let progress: CGFloat
   var showsTitle: Bool = true
   var showsPlaybackControls: Bool = true
+  var compactIconOnlyControls: Bool = false
   @ViewBuilder let accessory: () -> Accessory
 
   private var avatarSize: CGFloat {
@@ -1591,13 +1648,18 @@ private struct StickyDetailHeader<Accessory: View>: View {
         Spacer(minLength: 8)
 
         if showsPlaybackControls {
-          UnifiedPlayShuffleCapsuleRow(
-            ids: trackIDs,
-            queueName: queueName,
-            alignment: .trailing
-          )
-          .fixedSize()
-          .scaleEffect(1 - 0.1 * progress, anchor: .trailing)
+          if compactIconOnlyControls {
+            CompactPlayShuffleIconButtons(ids: trackIDs, queueName: queueName)
+              .fixedSize()
+          } else {
+            UnifiedPlayShuffleCapsuleRow(
+              ids: trackIDs,
+              queueName: queueName,
+              alignment: .trailing
+            )
+            .fixedSize()
+            .scaleEffect(1 - 0.1 * progress, anchor: .trailing)
+          }
         }
       }
       .padding(.horizontal, 16)
@@ -1610,6 +1672,8 @@ private struct StickyDetailHeader<Accessory: View>: View {
     .background(.bar)
   }
 }
+
+
 
 struct AlbumDetailView: View {
   private static let rowInsets = EdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
@@ -1789,7 +1853,8 @@ struct AlbumDetailView: View {
         trackIDs: album.trackIDs,
         queueName: queueName,
         progress: albumCollapse,
-        showsPlaybackControls: false
+        showsPlaybackControls: true,
+        compactIconOnlyControls: true
       ) {
         EmptyView()
       }
@@ -1907,39 +1972,6 @@ struct AlbumDetailView: View {
     }
     .toolbar {
       ToolbarItemGroup(placement: .automatic) {
-        if showAlbumStickyHeader && !album.trackIDs.isEmpty {
-          let isPlayingAlbum = NamedQueuePlaybackHelper.isPlayingQueue(
-            player: player,
-            ids: album.trackIDs,
-            queueName: queueName
-          )
-          Button {
-            NamedQueuePlaybackHelper.togglePlayPauseOrStart(
-              player: player,
-              ids: album.trackIDs,
-              queueName: queueName
-            )
-          } label: {
-            Label(
-              L10n.tr(isPlayingAlbum ? "Pause" : "Play"),
-              systemImage: isPlayingAlbum ? "pause.fill" : "play.fill"
-            )
-          }
-          .help(L10n.tr(isPlayingAlbum ? "Pause" : "Play"))
-
-          Button {
-            let start = Int.random(in: 0..<max(album.trackIDs.count, 1))
-            player.playInNamedQueue(
-              album.trackIDs,
-              name: queueName,
-              startAt: start,
-              shuffle: true
-            )
-          } label: {
-            Label(L10n.tr("Shuffle"), systemImage: "shuffle")
-          }
-          .help(L10n.tr("Shuffle"))
-        }
 
         if !selectableIDs.isEmpty {
           if isSelecting {
@@ -3012,6 +3044,7 @@ private struct ArtistDetailTrackItem: Identifiable, Equatable {
 private struct ArtistDetailSnapshot: Equatable {
   let albums: [LibraryStore.Album]
   let trackItems: [ArtistDetailTrackItem]
+  let resolvedAlbumByTrackID: [String: LibraryStore.Album]
   let trackIDs: [String]
   let totalDuration: TimeInterval
   let artworkKey: String?
@@ -3022,6 +3055,7 @@ private struct ArtistDetailSnapshot: Equatable {
     ArtistDetailSnapshot(
       albums: [],
       trackItems: [],
+      resolvedAlbumByTrackID: [:],
       trackIDs: [],
       totalDuration: 0,
       artworkKey: nil,
@@ -3174,8 +3208,13 @@ struct ArtistDetailView: View {
       ?? tracks.lazy.compactMap(\.artworkKey).first
     let metadata =
       "\(L10n.albumCount(albums.count)) · \(L10n.songCount(tracks.count)) · \(formatTime(totalDuration))"
+    var albumMap: [String: LibraryStore.Album] = [:]
+    albumMap.reserveCapacity(tracks.count)
     let trackItems = tracks.map { track in
-      ArtistDetailTrackItem(
+      if let album = resolvedAlbum(for: track) {
+        albumMap[track.id] = album
+      }
+      return ArtistDetailTrackItem(
         id: track.id,
         track: track,
         subtitle: L10n.displayAlbum(track.album)
@@ -3184,6 +3223,7 @@ struct ArtistDetailView: View {
     return ArtistDetailSnapshot(
       albums: albums,
       trackItems: trackItems,
+      resolvedAlbumByTrackID: albumMap,
       trackIDs: trackIDs,
       totalDuration: totalDuration,
       artworkKey: artworkKey,
@@ -3398,31 +3438,18 @@ struct ArtistDetailView: View {
             )
             .listRowBackground(Color.clear)
           } else {
-            ForEach(Array(currentSnapshot.trackItems.enumerated()), id: \.element.id) { index, item in
-              let resolved = resolvedAlbum(for: item.track)
-              ArtistDetailTrackRowView(
-                track: item.track,
-                subtitle: item.subtitle,
-                rowInsets: Self.rowInsets,
-                isAvailable: library.isAvailable(item.track),
-                showDivider: index < currentSnapshot.trackItems.count - 1,
-                cursorSyncToken: cursorSyncToken,
-                onAlbumTap: resolved.map { album in
-                  { selectedAlbum = album }
-                },
-                onSelect: {
-                  player.playInNamedQueue(
-                    currentSnapshot.trackIDs,
-                    name: currentSnapshot.queueName,
-                    startAt: index
-                  )
-                }
-              )
-              .id("artist-track-\(item.id)")
-              .listRowSeparator(.hidden)
-              .listRowInsets(Self.fullBleedRowInsets)
-              .listRowBackground(Color.clear)
-            }
+            ArtistDetailTracksListContent(
+              trackItems: currentSnapshot.trackItems,
+              resolvedAlbumByTrackID: currentSnapshot.resolvedAlbumByTrackID,
+              trackIDs: currentSnapshot.trackIDs,
+              queueName: currentSnapshot.queueName,
+              rowInsets: Self.rowInsets,
+              fullBleedRowInsets: Self.fullBleedRowInsets,
+              cursorSyncToken: cursorSyncToken,
+              onSelectAlbum: { album in
+                selectedAlbum = album
+              }
+            )
           }
         }
         .onChange(of: selectedTab) { previousTab, nextTab in
@@ -3497,7 +3524,8 @@ struct ArtistDetailView: View {
         queueName: currentSnapshot.queueName,
         progress: artistCollapse,
         showsTitle: false,
-        showsPlaybackControls: false
+        showsPlaybackControls: true,
+        compactIconOnlyControls: true
       ) {
         ArtistDetailTabBar(
           selection: $selectedTab,
@@ -3565,39 +3593,6 @@ struct ArtistDetailView: View {
     .modifier(AlbumsInlineNavTitleModifier())
     .toolbar {
       ToolbarItemGroup(placement: .automatic) {
-        if showArtistStickyHeader && !currentSnapshot.trackIDs.isEmpty {
-          let isPlayingArtist = NamedQueuePlaybackHelper.isPlayingQueue(
-            player: player,
-            ids: currentSnapshot.trackIDs,
-            queueName: currentSnapshot.queueName
-          )
-          Button {
-            NamedQueuePlaybackHelper.togglePlayPauseOrStart(
-              player: player,
-              ids: currentSnapshot.trackIDs,
-              queueName: currentSnapshot.queueName
-            )
-          } label: {
-            Label(
-              L10n.tr(isPlayingArtist ? "Pause" : "Play"),
-              systemImage: isPlayingArtist ? "pause.fill" : "play.fill"
-            )
-          }
-          .help(L10n.tr(isPlayingArtist ? "Pause" : "Play"))
-
-          Button {
-            let start = Int.random(in: 0..<max(currentSnapshot.trackIDs.count, 1))
-            player.playInNamedQueue(
-              currentSnapshot.trackIDs,
-              name: currentSnapshot.queueName,
-              startAt: start,
-              shuffle: true
-            )
-          } label: {
-            Label(L10n.tr("Shuffle"), systemImage: "shuffle")
-          }
-          .help(L10n.tr("Shuffle"))
-        }
 
         if selectedTab == .albums {
           if !currentSnapshot.albums.isEmpty {
@@ -3663,6 +3658,58 @@ struct ArtistDetailView: View {
     .padding(.horizontal, Self.rowInsets.leading)
     .padding(.top, 12)
     .padding(.bottom, 16)
+  }
+}
+
+private struct ArtistDetailTracksListContent: View, Equatable {
+  let trackItems: [ArtistDetailTrackItem]
+  let resolvedAlbumByTrackID: [String: LibraryStore.Album]
+  let trackIDs: [String]
+  let queueName: String
+  let rowInsets: EdgeInsets
+  let fullBleedRowInsets: EdgeInsets
+  let cursorSyncToken: Int
+  let onSelectAlbum: (LibraryStore.Album) -> Void
+
+  @Environment(LibraryStore.self) private var library
+  @Environment(PlayerController.self) private var player
+
+  static func == (lhs: Self, rhs: Self) -> Bool {
+    lhs.trackItems == rhs.trackItems
+      && lhs.resolvedAlbumByTrackID == rhs.resolvedAlbumByTrackID
+      && lhs.trackIDs == rhs.trackIDs
+      && lhs.queueName == rhs.queueName
+      && lhs.rowInsets == rhs.rowInsets
+      && lhs.fullBleedRowInsets == rhs.fullBleedRowInsets
+      && lhs.cursorSyncToken == rhs.cursorSyncToken
+  }
+
+  var body: some View {
+    ForEach(Array(trackItems.enumerated()), id: \.element.id) { index, item in
+      let resolved = resolvedAlbumByTrackID[item.id]
+      ArtistDetailTrackRowView(
+        track: item.track,
+        subtitle: item.subtitle,
+        rowInsets: rowInsets,
+        isAvailable: library.isAvailable(item.track),
+        showDivider: index < trackItems.count - 1,
+        cursorSyncToken: cursorSyncToken,
+        onAlbumTap: resolved.map { album in
+          { onSelectAlbum(album) }
+        },
+        onSelect: {
+          player.playInNamedQueue(
+            trackIDs,
+            name: queueName,
+            startAt: index
+          )
+        }
+      )
+      .id("artist-track-\(item.id)")
+      .listRowSeparator(.hidden)
+      .listRowInsets(fullBleedRowInsets)
+      .listRowBackground(Color.clear)
+    }
   }
 }
 
