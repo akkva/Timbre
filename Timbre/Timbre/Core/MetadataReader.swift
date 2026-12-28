@@ -18,9 +18,46 @@ struct TrackMetadata: Sendable {
 
 protocol MetadataReading: Sendable {
   func read(_ url: URL) async -> TrackMetadata
+  func readLyrics(_ url: URL) async -> String?
+}
+
+extension MetadataReading {
+  func readLyrics(_ url: URL) async -> String? {
+    await read(url).lyrics
+  }
 }
 
 struct MetadataReader: MetadataReading {
+  func readLyrics(_ url: URL) async -> String? {
+    if AudioHeaderParser.detectFormat(url: url) == .flac,
+       let flac = FLACTags.read(url),
+       let text = (flac.comments["LYRICS"] ?? flac.comments["UNSYNCEDLYRICS"])?
+         .trimmingCharacters(in: .whitespacesAndNewlines),
+       !text.isEmpty {
+      return text
+    }
+
+    let asset = AVURLAsset(url: url)
+    if let lyrics = Self.clean(try? await asset.load(.lyrics)) {
+      return lyrics
+    }
+
+    for item in (try? await asset.load(.metadata)) ?? [] {
+      let idRaw = item.identifier?.rawValue.uppercased() ?? ""
+      let keyStr = ((item.key as? String) ?? idRaw.components(separatedBy: "/").last ?? "")
+        .uppercased()
+      if item.identifier == .id3MetadataUnsynchronizedLyric
+        || item.identifier == .iTunesMetadataLyrics
+        || keyStr == "LYRICS"
+        || keyStr == "UNSYNCEDLYRICS" {
+        if let val = await Self.itemString(item) {
+          return val
+        }
+      }
+    }
+    return nil
+  }
+
   func read(_ url: URL) async -> TrackMetadata {
     let asset = AVURLAsset(url: url)
     var result = TrackMetadata(duration: 0)

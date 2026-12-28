@@ -82,6 +82,14 @@ final class LibraryStore {
   @ObservationIgnored let artwork: ArtworkCache
   @ObservationIgnored private let scanBatchSize: Int
   @ObservationIgnored private var rescanRequested = false
+  private struct EmbeddedLyricsCacheEntry {
+    let fileSize: Int64
+    let modified: Date
+    let lyrics: String?
+  }
+
+  @ObservationIgnored private var embeddedLyricsCache: [String: EmbeddedLyricsCacheEntry] = [:]
+
 
   static var appFolderName: String {
     "Music Folder"
@@ -954,7 +962,19 @@ final class LibraryStore {
 
   func embeddedLyrics(for track: Track) async -> String? {
     guard track.hasEmbeddedLyrics, let url = url(for: track) else { return nil }
-    return await reader.read(url).lyrics
+    if let cached = embeddedLyricsCache[track.id],
+      cached.fileSize == track.fileSize,
+      abs(cached.modified.timeIntervalSince(track.modified)) < 0.001
+    {
+      return cached.lyrics
+    }
+    let lyrics = await reader.readLyrics(url)
+    embeddedLyricsCache[track.id] = EmbeddedLyricsCacheEntry(
+      fileSize: track.fileSize,
+      modified: track.modified,
+      lyrics: lyrics
+    )
+    return lyrics
   }
 
   func albums(byArtist artist: String) -> [Album] {

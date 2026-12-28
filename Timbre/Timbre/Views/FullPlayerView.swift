@@ -331,7 +331,7 @@ struct FullPlayerView: View {
     self.onClose = onClose
     self.initialArtwork = initialArtwork
     self.initialArtworkKey = initialArtworkKey
-    let palette = initialPalette ?? PlayerExtractedPalette.extract(from: initialArtwork)
+    let palette = initialPalette ?? .fallback
     self.initialPalette = palette
     _titleAccentColor = State(initialValue: palette.titleTint)
     _subtitleAccentColor = State(initialValue: palette.subtitleTint)
@@ -608,101 +608,6 @@ struct FullPlayerView: View {
     .onDisappear {
     }
   }
-
-  private struct SidePaneCloseButton: View {
-    var isTransitioning: Bool = false
-    var onClose: (() -> Void)? = nil
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.dismiss) private var dismiss
-    @State private var isHovered = false
-    @State private var isPressed = false
-    @State private var isClosing = false
-
-    private func performClose() {
-      guard !isClosing, !isTransitioning else { return }
-      isClosing = true
-      isPressed = false
-      if let onClose {
-        onClose()
-      } else {
-        dismiss()
-      }
-    }
-
-    var body: some View {
-      Button(action: performClose) {
-        Image(systemName: "xmark")
-          .font(.body.weight(.semibold))
-          .foregroundStyle(Color.white.opacity(0.95))
-          .frame(width: 32, height: 32)
-          .clipShape(Circle())
-          .contentShape(Circle())
-          .applyCloseButtonCircleGlass(
-            isHovered: isHovered,
-            isPressed: isPressed,
-            isTransitioning: isTransitioning
-          )
-      }
-      .buttonStyle(CloseButtonPressStyle(isPressed: $isPressed))
-      .keyboardShortcut(.cancelAction)
-      .accessibilityLabel(L10n.tr("Close"))
-      .help(L10n.tr("Close"))
-      .onHover { isHovered = $0 }
-      .animation(
-        isTransitioning ? nil : TimbreMotion.microInteraction(reduceMotion: reduceMotion),
-        value: isHovered
-      )
-      .onChange(of: isTransitioning) { _, active in
-        if !active {
-          isClosing = false
-          isPressed = false
-        }
-      }
-    }
-  }
-
-  @ViewBuilder
-  private var lyricsHeaderMenuButton: some View {
-    Menu {
-      LyricsMenuContent(
-        lyrics: headerLyrics,
-        source: headerLyricsSource,
-        showImporter: $showLyricsImporter,
-        showCloudSearch: $showLyricsCloudSearch,
-        importError: $lyricsImportError,
-        onLyricsChanged: { lyricsHeaderRevision += 1 }
-      )
-    } label: {
-      Image(systemName: "ellipsis.circle")
-        .font(.body.weight(.medium))
-        .foregroundStyle(Color.white.opacity(0.95))
-        .frame(width: 28, height: 28)
-        .contentShape(Circle())
-        .applyMenuCircleGlass(isTransitioning: isTransitioning)
-    }
-    .buttonStyle(.plain)
-    .disabled(player?.currentTrack == nil)
-    .accessibilityLabel(L10n.tr("Lyrics Options"))
-  }
-
-  @ViewBuilder
-  private var sidePaneMenuButton: some View {
-    Menu {
-      if let track = player?.currentTrack {
-        TrackMenuItems(ids: [track.id], favouriteID: track.id)
-      }
-    } label: {
-      Image(systemName: "ellipsis.circle")
-        .font(.body.weight(.medium))
-        .foregroundStyle(Color.white.opacity(0.95))
-        .frame(width: 28, height: 28)
-        .contentShape(Circle())
-        .applyMenuCircleGlass(isTransitioning: isTransitioning)
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(L10n.tr("More options"))
-  }
 }
 
 private struct TransparentNavigationContainerApplier<Trigger: Equatable>: NSViewRepresentable {
@@ -743,7 +648,6 @@ private struct TransparentNavigationContainerApplier<Trigger: Equatable>: NSView
     }
   }
 }
-
 
 private struct CombinedSidePaneCapsule: View {
   @Binding var selection: FullPlayerView.SidePane
@@ -840,64 +744,6 @@ private struct CombinedSidePaneCapsule: View {
   }
 }
 
-private struct RoundedSidePaneSwitcher: View {
-  @Binding var selection: FullPlayerView.SidePane
-  var isTransitioning: Bool = false
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Namespace private var pillNamespace
-  @State private var hoveredPane: FullPlayerView.SidePane?
-
-  var body: some View {
-    HStack(spacing: 4) {
-      ForEach(FullPlayerView.SidePane.allCases) { pane in
-        let isSelected = selection == pane
-        let isHovered = hoveredPane == pane
-        Button {
-          selection = pane
-        } label: {
-          Image(systemName: pane.systemImage)
-            .font(.system(size: 15, weight: isSelected ? .semibold : .medium))
-            .symbolVariant(isSelected ? .fill : .none)
-            .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.78))
-            .frame(width: 40, height: 32)
-            .background {
-              if isSelected {
-                Capsule()
-                  .fill(Color.white.opacity(0.20))
-                  .matchedGeometryEffect(
-                    id: "activePanePill",
-                    in: pillNamespace,
-                    isSource: true
-                  )
-              } else if isHovered {
-                Capsule()
-                  .fill(Color.white.opacity(0.09))
-              }
-            }
-            .clipShape(Capsule())
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(pane.localizedTitle)
-        .help(pane.localizedTitle)
-        .onHover { hovering in
-          hoveredPane = hovering ? pane : (hoveredPane == pane ? nil : hoveredPane)
-        }
-      }
-    }
-    .padding(4)
-    .applySwitcherGlass(isTransitioning: isTransitioning)
-    .animation(
-      isTransitioning ? nil : TimbreMotion.microInteraction(reduceMotion: reduceMotion),
-      value: selection
-    )
-    .animation(
-      isTransitioning ? nil : TimbreMotion.microInteraction(reduceMotion: reduceMotion),
-      value: hoveredPane
-    )
-  }
-}
-
 private struct TranslucentLGCircleModifier: ViewModifier {
   var isTransitioning: Bool = false
 
@@ -982,10 +828,6 @@ extension View {
 
   fileprivate func applySwitcherGlass(isTransitioning: Bool = false) -> some View {
     modifier(TranslucentLGCapsuleModifier(isTransitioning: isTransitioning))
-  }
-
-  fileprivate func applyMenuCircleGlass(isTransitioning: Bool = false) -> some View {
-    modifier(TranslucentLGCircleModifier(isTransitioning: isTransitioning))
   }
 }
 
