@@ -847,7 +847,7 @@ private struct TimedLyricsScrollView: View {
           .buttonStyle(.plain)
           .accessibilityLabel(L10n.tr("Sync to current line"))
           .help(L10n.tr("Sync to current line"))
-          .padding(.bottom, 20)
+          .padding(.bottom, 46)
           .transition(TimbreMotion.overlayBottomTransition(reduceMotion: reduceMotion))
           .zIndex(10)
         }

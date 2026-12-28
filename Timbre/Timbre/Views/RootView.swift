@@ -626,8 +626,19 @@ struct RootView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(red: 0.10, green: 0.08, blue: 0.14))
-        .clipped()
         .ignoresSafeArea()
+        .overlay(alignment: .bottomTrailing) {
+          if fixedLayout == .sidebar || activeLayout == .sidebar {
+            RootSidePaneCapsuleHost(
+              isTransitioning: isPlayerTransitionActive,
+              onClose: { dismissInWindowPlayer() }
+            )
+            .padding(.trailing, 24)
+            .padding(.bottom, 24)
+            .ignoresSafeArea(.container, edges: .bottom)
+          }
+        }
+        .clipped()
         .transition(playerTransition)
         .allowsHitTesting(localShowPlayer)
         .zIndex(2)
@@ -1053,5 +1064,30 @@ private struct MacCompactTabButtonStyle: ButtonStyle {
       .scaleEffect(!reduceMotion && configuration.isPressed ? 0.98 : 1.0)
       .animation(
         TimbreMotion.microInteraction(reduceMotion: reduceMotion), value: configuration.isPressed)
+  }
+}
+
+private struct RootSidePaneCapsuleHost: View {
+  let isTransitioning: Bool
+  let onClose: () -> Void
+
+  @AppStorage("playerSidePane") private var sidePane: FullPlayerView.SidePane = .lyrics
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  var body: some View {
+    CombinedSidePaneCapsule(
+      selection: Binding(
+        get: { sidePane },
+        set: { newValue in
+          guard newValue != sidePane else { return }
+          withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
+            sidePane = newValue
+          }
+        }
+      ),
+      isTransitioning: isTransitioning,
+      onClose: onClose
+    )
+    .fixedSize()
   }
 }

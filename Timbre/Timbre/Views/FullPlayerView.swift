@@ -340,6 +340,7 @@ struct FullPlayerView: View {
   var body: some View {
     GeometryReader { proxy in
       let twoColumn = proxy.size.width >= Self.twoColumnWidth
+      let bottomInset = proxy.safeAreaInsets.bottom
       ZStack {
         if twoColumn {
           HStack(spacing: 0) {
@@ -404,7 +405,7 @@ struct FullPlayerView: View {
           }
         }
       }
-      .frame(width: proxy.size.width, height: proxy.size.height)
+      .frame(width: proxy.size.width, height: max(proxy.size.height, 0))
       .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: showLyricsOverlay)
       .onChange(of: twoColumn) { _, isTwoColumn in
         guard isTwoColumn, showLyricsOverlay, !pendingTwoColumnReset else { return }
@@ -535,6 +536,7 @@ struct FullPlayerView: View {
   private func sideColumn(onClose: (() -> Void)?) -> some View {
     let isLyrics = sidePane == .lyrics
     let isQueue = sidePane == .queue
+    let fixedCapsuleBottom: CGFloat = 24
 
     return ZStack(alignment: .bottomTrailing) {
       ZStack {
@@ -583,21 +585,7 @@ struct FullPlayerView: View {
       .background(Color.clear)
       .clipped()
 
-      CombinedSidePaneCapsule(
-        selection: Binding(
-          get: { sidePane },
-          set: { newValue in
-            guard newValue != sidePane else { return }
-            withAnimation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion)) {
-              sidePane = newValue
-            }
-          }
-        ),
-        isTransitioning: isTransitioning,
-        onClose: onClose
-      )
-      .padding(.trailing, 24)
-      .padding(.bottom, 14)
+
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color.clear)
@@ -649,7 +637,7 @@ private struct TransparentNavigationContainerApplier<Trigger: Equatable>: NSView
   }
 }
 
-private struct CombinedSidePaneCapsule: View {
+struct CombinedSidePaneCapsule: View {
   @Binding var selection: FullPlayerView.SidePane
   var isTransitioning: Bool = false
   var onClose: (() -> Void)? = nil
@@ -975,68 +963,107 @@ private struct PlayerPage: View {
         .zIndex(10)
       }
       if let track = player.currentTrack {
-        ZStack {
-          ArtworkView(artworkKey: track.artworkKey)
-            .id(track.id)
-            .transition(artworkTransition)
-        }
-        .shadow(color: .black.opacity(0.36), radius: 24, x: 0, y: 14)
-        .compositingGroup()
-        .scaleEffect(reduceMotion ? 1.0 : (player.isPlaying ? 1.0 : 0.80))
-        .animation(
-          isTransitioning || reduceMotion
-            ? nil : .spring(response: 0.42, dampingFraction: 0.78),
-          value: player.isPlaying
-        )
-        .animation(
-          isTransitioning || reduceMotion
-            ? nil : .spring(response: 0.38, dampingFraction: 0.86),
-          value: track.id
-        )
-        .padding(.horizontal, 24)
-        .offset(x: reduceMotion ? 0 : artworkDragOffset)
-        .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .gesture(
-          DragGesture(minimumDistance: 24)
-            .onChanged { value in
-              guard abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
-                return
-              }
-              artworkDragOffset = reduceMotion ? 0 : value.translation.width * 0.35
+        Spacer(minLength: 0)
+
+        VStack(spacing: 18) {
+          GeometryReader { artProxy in
+            let side = max(min(artProxy.size.width - 72, artProxy.size.height - 12), 140)
+            ZStack {
+              ArtworkView(artworkKey: track.artworkKey)
+                .id(track.id)
+                .transition(artworkTransition)
             }
-            .onEnded { value in
-              if abs(value.translation.width) > abs(value.translation.height) {
-                if value.translation.width > 60 || value.predictedEndTranslation.width > 100 {
-                  switchDirection = .forward
-                  player.next()
-                } else if value.translation.width < -60
-                  || value.predictedEndTranslation.width < -100
-                {
-                  switchDirection = .backward
-                  player.previous()
+            .frame(width: side, height: side)
+            .shadow(color: .black.opacity(0.36), radius: 24, x: 0, y: 14)
+            .compositingGroup()
+            .scaleEffect(reduceMotion ? 1.0 : (player.isPlaying ? 1.0 : 0.80))
+            .animation(
+              isTransitioning || reduceMotion
+                ? nil : .spring(response: 0.42, dampingFraction: 0.78),
+              value: player.isPlaying
+            )
+            .animation(
+              isTransitioning || reduceMotion
+                ? nil : .spring(response: 0.38, dampingFraction: 0.86),
+              value: track.id
+            )
+            .offset(x: reduceMotion ? 0 : artworkDragOffset)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+          }
+          .frame(maxWidth: .infinity)
+          .frame(height: 332)
+          .contentShape(Rectangle())
+          .gesture(
+            DragGesture(minimumDistance: 24)
+              .onChanged { value in
+                guard abs(value.translation.width) > abs(value.translation.height) * 1.15 else {
+                  return
+                }
+                artworkDragOffset = reduceMotion ? 0 : value.translation.width * 0.35
+              }
+              .onEnded { value in
+                if abs(value.translation.width) > abs(value.translation.height) {
+                  if value.translation.width > 60 || value.predictedEndTranslation.width > 100 {
+                    switchDirection = .forward
+                    player.next()
+                  } else if value.translation.width < -60
+                    || value.predictedEndTranslation.width < -100
+                  {
+                    switchDirection = .backward
+                    player.previous()
+                  }
+                }
+                withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
+                  artworkDragOffset = 0
                 }
               }
-              withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
-                artworkDragOffset = 0
-              }
-            }
-        )
-        .accessibilityLabel(L10n.tr("Artwork"))
-        .zIndex(0)
+          )
+          .accessibilityLabel(L10n.tr("Artwork"))
+          .zIndex(0)
 
         VStack(spacing: 8) {
           HStack(alignment: .center, spacing: 8) {
+            let subtitle = "\(L10n.displayArtist(track.artist)) — \(L10n.displayAlbum(track.album))"
+            let fadeWidth: CGFloat = 24
             ZStack(alignment: .leading) {
               VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
-                  .font(.title2.weight(.semibold))
-                  .foregroundStyle(titleColor)
-                  .lineLimit(2)
-                Text("\(L10n.displayArtist(track.artist)) — \(L10n.displayAlbum(track.album))")
-                  .font(.body)
-                  .foregroundStyle(subtitleColor)
-                  .lineLimit(1)
+                MarqueeText(
+                  text: track.title,
+                  font: .title2.weight(.semibold),
+                  speed: 32,
+                  pauseDuration: 1.8,
+                  spacing: 36,
+                  isPaused: !player.isPlaying,
+                  resetKey: track.id,
+                  syncGroup: "full-player-track-info",
+                  syncOrder: 0
+                )
+                .foregroundStyle(titleColor)
+                .frame(height: 28, alignment: .leading)
+                .trackInfoOverflowFadeMask(
+                  text: track.title,
+                  font: .title2.weight(.semibold),
+                  trailingFadeWidth: fadeWidth
+                )
+
+                MarqueeText(
+                  text: subtitle,
+                  font: .body,
+                  speed: 32,
+                  pauseDuration: 1.8,
+                  spacing: 36,
+                  isPaused: !player.isPlaying,
+                  resetKey: track.id,
+                  syncGroup: "full-player-track-info",
+                  syncOrder: 1
+                )
+                .foregroundStyle(subtitleColor)
+                .frame(height: 22, alignment: .leading)
+                .trackInfoOverflowFadeMask(
+                  text: subtitle,
+                  font: .body,
+                  trailingFadeWidth: fadeWidth
+                )
               }
               .id(track.id)
               .transition(metadataTransition)
@@ -1151,6 +1178,10 @@ private struct PlayerPage: View {
           }
         }
         .padding(.horizontal, lowerSectionHorizontalPadding)
+        }
+        .frame(maxWidth: 480)
+
+        Spacer(minLength: 0)
       } else {
         ContentUnavailableView(
           L10n.tr("Nothing Playing"), systemImage: "music.note",
@@ -1160,8 +1191,7 @@ private struct PlayerPage: View {
         }
       }
     }
-    .frame(maxWidth: 480)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
     .padding(.leading, 24)
     .padding(.trailing, showsClose ? 24 : 4)
     .padding(.top, showsClose ? 24 : 60)

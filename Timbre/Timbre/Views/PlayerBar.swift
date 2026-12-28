@@ -538,7 +538,7 @@ struct PlayerBar: View {
   }
 }
 
-private struct TrackInfoOverflowFadeMaskModifier: ViewModifier {
+struct TrackInfoOverflowFadeMaskModifier: ViewModifier {
   let text: String
   let font: Font
   let trailingFadeWidth: CGFloat
@@ -578,12 +578,19 @@ private struct TrackInfoOverflowFadeMaskModifier: ViewModifier {
     if font == .subheadline {
       return NSFont.preferredFont(forTextStyle: .subheadline)
     }
+    if font == .body {
+      return NSFont.preferredFont(forTextStyle: .body)
+    }
+    if font == .title2 {
+      let base = NSFont.preferredFont(forTextStyle: .title2)
+      return NSFont.systemFont(ofSize: base.pointSize, weight: .semibold)
+    }
     let base = NSFont.preferredFont(forTextStyle: .headline)
     return NSFont.systemFont(ofSize: base.pointSize, weight: .semibold)
   }
 }
 
-private extension View {
+extension View {
   func trackInfoOverflowFadeMask(
     text: String,
     font: Font,
