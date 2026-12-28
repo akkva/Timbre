@@ -56,24 +56,56 @@ struct StatsView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("statsSection") private var section: Section = .recent
   @AppStorage("statsCountOrder") private var order: CountOrder = .most
+  private struct StatsSnapshot: Equatable {
+    let key: String
+    let tracks: [Track]
+    let playedCount: Int
+    let fraction: Double
+    let neverPlayedCount: Int
+    let topArtists: [PlayHistoryStore.ArtistStat]
+    let topAlbums: [PlayHistoryStore.AlbumStat]
+  }
 
-  private var tracks: [Track] {
+  @State private var cachedSnapshot: StatsSnapshot?
+
+  private func buildSnapshot(eligible: [Track]) -> StatsSnapshot {
+    let key = "\(history.revision)|\(eligible.count)|\(section.rawValue)|\(order.rawValue)"
+    let computedTracks = computeTracks(from: eligible)
+    let playedCount = eligible.filter { history.count(for: $0.id) > 0 }.count
+    let fraction = history.playedLibraryFraction(from: eligible)
+    let neverCount = history.neverPlayed(eligible).count
+    let topArtists = history.topArtists(from: eligible, limit: 5)
+    let topAlbums = history.topAlbums(from: eligible, limit: 5)
+    return StatsSnapshot(
+      key: key,
+      tracks: computedTracks,
+      playedCount: playedCount,
+      fraction: fraction,
+      neverPlayedCount: neverCount,
+      topArtists: topArtists,
+      topAlbums: topAlbums
+    )
+  }
+
+  private func computeTracks(from eligible: [Track]) -> [Track] {
     switch section {
-    case .recent: history.recentlyPlayed(library.tracks)
+    case .recent: history.recentlyPlayed(eligible)
     case .counts:
-      order == .most ? history.mostPlayed(library.tracks) : history.leastPlayed(library.tracks)
-    case .stale: history.notPlayedLately(library.tracks)
-    case .never: history.neverPlayed(library.tracks)
+      order == .most ? history.mostPlayed(eligible) : history.leastPlayed(eligible)
+    case .stale: history.notPlayedLately(eligible)
+    case .never: history.neverPlayed(eligible)
     }
   }
 
   var body: some View {
-    let tracks = self.tracks
-    List {
-      totals.listRowSeparator(.hidden)
+    let eligible = library.tracks
+    let snapshot = buildSnapshot(eligible: eligible)
+    let tracks = snapshot.tracks
+    let listView = List {
+      totals(neverCount: snapshot.neverPlayedCount).listRowSeparator(.hidden)
 
       if history.totalPlays > 0 {
-        insightsCard
+        insightsCard(eligible: eligible, snapshot: snapshot)
           .listRowSeparator(.hidden)
       }
 
@@ -127,8 +159,6 @@ struct StatsView: View {
     }
     .navigationTitle(L10n.tr("Stats"))
     .modifier(StatsInlineNavTitleModifier())
-    .navigationDestination(for: String.self) { ArtistDetailView(artist: $0) }
-    .navigationDestination(for: LibraryStore.Album.self) { AlbumDetailView(album: $0) }
     .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: section)
     .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: order)
     .toolbar {
@@ -144,14 +174,14 @@ struct StatsView: View {
         }
       }
     }
+    return listView
   }
 
-  private var insightsCard: some View {
-    let eligible = library.tracks
-    let playedCount = eligible.filter { history.count(for: $0.id) > 0 }.count
-    let fraction = history.playedLibraryFraction(from: library.tracks)
-    let topArtists = history.topArtists(from: library.tracks, limit: 5)
-    let topAlbums = history.topAlbums(from: library.tracks, limit: 5)
+  private func insightsCard(eligible: [Track], snapshot: StatsSnapshot) -> some View {
+    let playedCount = snapshot.playedCount
+    let fraction = snapshot.fraction
+    let topArtists = snapshot.topArtists
+    let topAlbums = snapshot.topAlbums
     let maxArtistPlays = max(topArtists.first?.playCount ?? 1, 1)
     let maxAlbumPlays = max(topAlbums.first?.playCount ?? 1, 1)
 
@@ -290,7 +320,7 @@ struct StatsView: View {
     }
   }
 
-  private var totals: some View {
+  private func totals(neverCount: Int) -> some View {
     HStack {
       total("\(history.totalPlays)", L10n.playUnit(history.totalPlays))
       Rectangle()
@@ -300,7 +330,7 @@ struct StatsView: View {
       Rectangle()
         .fill(Color.primary.opacity(0.14))
         .frame(width: 0.75, height: 18)
-      total("\(history.neverPlayed(library.tracks).count)", L10n.tr("never played"))
+      total("\(neverCount)", L10n.tr("never played"))
     }
     .padding(.vertical, 6)
   }

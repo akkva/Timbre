@@ -179,7 +179,11 @@ struct SidebarRootView: View {
         if navigation.suppressNextSidebarSelectionReset {
           navigation.suppressNextSidebarSelectionReset = false
         } else {
-          resetDetailNavigationStack()
+          let hadSubRoute = !navigation.sidebarDetailPath.isEmpty || navigation.isLyricsSourcesPresented
+          navigation.resetSidebarDetailPath()
+          if hadSubRoute {
+            detailStackResetID = UUID()
+          }
         }
         if oldValue == .songs
           && navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -252,7 +256,6 @@ struct SidebarRootView: View {
       resetDetailNavigationStack()
       return
     }
-    resetDetailNavigationStack()
     if activeSelection == .songs
       && navigation.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     {
@@ -281,12 +284,18 @@ struct SidebarRootView: View {
       .id(detailStackResetID)
       .onGeometryChange(for: DetailHorizontalBounds.self) { proxy in
         let frame = proxy.frame(in: .named("SidebarRootSpace"))
-        let totalWidth = max(rootWidth, frame.maxX)
         let leading = max(0, frame.minX)
-        let trailing = totalWidth > 0 ? max(0, totalWidth - frame.maxX) : 0
-        return DetailHorizontalBounds(leadingInset: leading, trailingInset: trailing)
+        let trailing = rootWidth > frame.maxX ? max(0, rootWidth - frame.maxX) : 0
+        let roundedLeading = (leading * 2).rounded() / 2
+        let roundedTrailing = (trailing * 2).rounded() / 2
+        return DetailHorizontalBounds(leadingInset: roundedLeading, trailingInset: roundedTrailing)
       } action: { newBounds in
-        detailBounds = newBounds
+        guard !isPlayerTransitionActive else { return }
+        if abs(newBounds.leadingInset - detailBounds.leadingInset) >= 2.0
+          || abs(newBounds.trailingInset - detailBounds.trailingInset) >= 2.0
+        {
+          detailBounds = newBounds
+        }
       }
       .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -473,8 +482,10 @@ struct SidebarRootView: View {
     case .favourites: PlaylistDetailView(ref: .favourites)
     case .playlist(let id): PlaylistDetailView(ref: .user(id))
     case .queues: SongsView()
-    case .stats: StatsView()
-    case .settings: SettingsView(isSheet: false)
+    case .stats:
+      StatsView()
+    case .settings:
+      SettingsView(isSheet: false)
     }
   }
 

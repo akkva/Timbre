@@ -19,6 +19,7 @@ final class PlayHistoryStore {
   private(set) var entries: [String: Entry]
   private(set) var totalPlays: Int
   private(set) var totalSeconds: TimeInterval
+  private(set) var revision: UInt64 = 0
   @ObservationIgnored private let fileURL: URL
 
   init(directory: URL) {
@@ -38,11 +39,13 @@ final class PlayHistoryStore {
   func recordPlay(_ id: String, at date: Date = Date()) {
     entries[id] = Entry(count: (entries[id]?.count ?? 0) + 1, lastPlayed: date)
     totalPlays += 1
+    revision &+= 1
     save()
   }
 
   func markStarted(_ id: String, at date: Date = Date()) {
     entries[id] = Entry(count: entries[id]?.count ?? 0, lastPlayed: date)
+    revision &+= 1
     save()
   }
 
@@ -54,6 +57,7 @@ final class PlayHistoryStore {
   func removeTracks(_ ids: Set<String>) {
     guard ids.contains(where: { entries[$0] != nil }) else { return }
     for id in ids { entries[id] = nil }
+    revision &+= 1
     save()
   }
 
@@ -78,6 +82,7 @@ final class PlayHistoryStore {
       }
     }
     if changed {
+      revision &+= 1
       save()
     }
   }
