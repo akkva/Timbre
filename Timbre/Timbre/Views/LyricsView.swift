@@ -811,6 +811,65 @@ struct LyricsMenuContent: View {
   }
 }
 
+private struct LyricDisplayGroup: Identifiable {
+  let id: Int
+  let primary: LyricLine
+  let nextLineStart: TimeInterval?
+  let translations: [String]
+}
+
+private func buildLyricDisplayGroups(from lines: [LyricLine]) -> [LyricDisplayGroup] {
+  var groups: [LyricDisplayGroup] = []
+  var i = 0
+
+  while i < lines.count {
+    let base = lines[i]
+    let baseTrimmed = base.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    var translations: [String] = []
+
+    if let t = base.translation {
+      let trimmedT = t.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !trimmedT.isEmpty, !translations.contains(trimmedT) {
+        translations.append(trimmedT)
+      }
+    }
+
+    var j = i + 1
+    if let baseTime = base.time {
+      while j < lines.count,
+        let nextTime = lines[j].time,
+        abs(nextTime - baseTime) < 0.05
+      {
+        let candidate = lines[j]
+        let candTrimmed = candidate.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !candTrimmed.isEmpty, candTrimmed != baseTrimmed, !translations.contains(candTrimmed) {
+          translations.append(candTrimmed)
+        }
+        if let extraT = candidate.translation {
+          let trimmedExtra = extraT.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !trimmedExtra.isEmpty, !translations.contains(trimmedExtra) {
+            translations.append(trimmedExtra)
+          }
+        }
+        j += 1
+      }
+    }
+
+    let nextStart = j < lines.count ? lines[j].time : nil
+    groups.append(
+      LyricDisplayGroup(
+        id: base.id,
+        primary: base,
+        nextLineStart: nextStart,
+        translations: translations
+      )
+    )
+    i = j
+  }
+
+  return groups
+}
+
 private struct TimedLyricsScrollView: View {
   let lyrics: Lyrics
   let currentTime: TimeInterval
@@ -830,24 +889,34 @@ private struct TimedLyricsScrollView: View {
   @State private var isManualScrolling = false
   @State private var scrollGraceTask: Task<Void, Never>?
 
-  private var activeIndex: Int? {
-    guard let matchedIndex = lyrics.lineIndex(at: currentTime),
-      lyrics.lines.indices.contains(matchedIndex)
-    else {
-      return nil
+  private var displayGroups: [LyricDisplayGroup] {
+    buildLyricDisplayGroups(from: lyrics.lines)
+  }
+
+  private var activeGroupIndex: Int? {
+    let groups = displayGroups
+    guard !groups.isEmpty else { return nil }
+
+    let timedIndices = groups.enumerated().compactMap { idx, group -> (Int, TimeInterval)? in
+      guard let t = group.primary.time else { return nil }
+      return (idx, t)
     }
-    guard let targetTime = lyrics.lines[matchedIndex].time else {
-      return matchedIndex
+    guard !timedIndices.isEmpty else { return nil }
+
+    var matched: Int? = nil
+    for (idx, t) in timedIndices {
+      if t <= currentTime + 0.02 {
+        matched = idx
+      } else {
+        break
+      }
     }
-    return lyrics.lines.firstIndex(where: { line in
-      guard let lineTime = line.time else { return false }
-      return abs(lineTime - targetTime) < 0.02
-    }) ?? matchedIndex
+    return matched
   }
 
   private var activeID: Int? {
-    activeIndex.flatMap { idx in
-      lyrics.lines.indices.contains(idx) ? lyrics.lines[idx].id : nil
+    activeGroupIndex.flatMap { idx in
+      displayGroups.indices.contains(idx) ? displayGroups[idx].id : nil
     }
   }
 
@@ -855,10 +924,10 @@ private struct TimedLyricsScrollView: View {
     ScrollViewReader { proxy in
       ZStack(alignment: .bottom) {
         scrollContent(proxy: proxy)
-          .onChange(of: activeIndex) { _, new in
-            guard let new, !isManualScrolling, lyrics.lines.indices.contains(new) else { return }
+          .onChange(of: activeGroupIndex) { _, new in
+            guard let new, !isManualScrolling, displayGroups.indices.contains(new) else { return }
             withAnimation(scrollAnimation) {
-              proxy.scrollTo(lyrics.lines[new].id, anchor: .center)
+              proxy.scrollTo(displayGroups[new].id, anchor: .center)
             }
           }
           .onAppear {
@@ -947,21 +1016,22 @@ private struct TimedLyricsScrollView: View {
 
   @ViewBuilder
   private func scrollContent(proxy: ScrollViewProxy) -> some View {
+    let groups = displayGroups
     let baseScroll = ScrollView {
       VStack(alignment: horizontalAlignment, spacing: 22) {
-        ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { index, line in
-          let isCurrent = activeIndex == index
+        ForEach(Array(groups.enumerated()), id: \.element.id) { index, group in
+          let line = group.primary
+          let isCurrent = activeGroupIndex == index
           let isSyllableCurrent = isCurrent && !line.syllables.isEmpty
-          let anchorIndex = activeIndex ?? index
+          let anchorIndex = activeGroupIndex ?? index
           let distance = abs(index - anchorIndex)
           let lineOpacity = isSyllableCurrent ? 1.0 : opacityForLine(isCurrent: isCurrent, distance: distance)
           let lineScale = isSyllableCurrent ? 1.0 : scaleForLine(isCurrent: isCurrent, distance: distance)
-          let nextLineStart = index + 1 < lyrics.lines.count ? lyrics.lines[index + 1].time : nil
 
-          VStack(alignment: horizontalAlignment, spacing: 12) {
+          VStack(alignment: horizontalAlignment, spacing: 8) {
             LyricLineRowView(
               line: line,
-              nextLineStart: nextLineStart,
+              nextLineStart: group.nextLineStart,
               currentTime: isCurrent ? currentTime : 0,
               isPlaying: isCurrent && isPlaying,
               isCurrent: isCurrent,
@@ -975,18 +1045,25 @@ private struct TimedLyricsScrollView: View {
             .frame(maxWidth: .infinity, alignment: frameAlignment)
             .fixedSize(horizontal: false, vertical: true)
             .layoutPriority(2)
-            if showTranslation, let translation = line.translation, !translation.isEmpty {
-              Text(translation)
-                .font(
-                  .system(size: max(13, fontSize * 0.76), weight: isCurrent ? .medium : .regular)
-                )
-                .foregroundStyle(
-                  isCurrent ? accentColor.opacity(0.88) : Color.secondary.opacity(0.82))
-                .transaction { $0.animation = nil }
-                .multilineTextAlignment(textAlignment)
-                .frame(maxWidth: .infinity, alignment: frameAlignment)
-                .fixedSize(horizontal: false, vertical: true)
-                .layoutPriority(1)
+
+            if showTranslation, !group.translations.isEmpty {
+              ForEach(Array(group.translations.enumerated()), id: \.offset) { _, translation in
+                Text(translation)
+                  .font(
+                    .system(
+                      size: max(13, fontSize * 0.74),
+                      weight: isCurrent ? .semibold : .regular
+                    )
+                  )
+                  .foregroundStyle(
+                    isCurrent ? accentColor.opacity(0.92) : Color.secondary.opacity(0.78)
+                  )
+                  .transaction { $0.animation = nil }
+                  .multilineTextAlignment(textAlignment)
+                  .frame(maxWidth: .infinity, alignment: frameAlignment)
+                  .fixedSize(horizontal: false, vertical: true)
+                  .layoutPriority(1)
+              }
             }
           }
           .fixedSize(horizontal: false, vertical: true)
@@ -997,7 +1074,7 @@ private struct TimedLyricsScrollView: View {
           .contentShape(Rectangle())
           .animation(
             (reduceMotion || isSyllableCurrent) ? nil : scrollAnimation,
-            value: activeIndex
+            value: activeGroupIndex
           )
           .onTapGesture {
             scrollGraceTask?.cancel()
@@ -1006,7 +1083,7 @@ private struct TimedLyricsScrollView: View {
               onSeek(time)
             }
           }
-          .id(line.id)
+          .id(group.id)
         }
       }
       .padding(.horizontal, 24)
