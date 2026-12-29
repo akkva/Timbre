@@ -3143,6 +3143,7 @@ struct ArtistDetailView: View {
   @State private var lockedStickyWhenSwitchingTab: Bool = false
   @State private var tabSwitchCollapseOffset: CGFloat? = nil
   @State private var isRestoringTabScroll: Bool = false
+  @State private var maxScrollableOffset: CGFloat = .greatestFiniteMagnitude
 
   private var usesFixedCardSize: Bool {
     StableCardGridLayout.usesFixedCardSize(
@@ -3338,13 +3339,16 @@ struct ArtistDetailView: View {
   var body: some View {
     let currentSnapshot = snapshot ?? ArtistDetailSnapshot.empty(for: artist)
     let stickyThreshold: CGFloat = usesWideHero ? 95 : 165
-    let isTabLockedSticky = lockedStickyWhenSwitchingTab
+    let stickyHeaderHeight: CGFloat = 84
+    let hasFullStickySpace = maxScrollableOffset > (stickyThreshold + stickyHeaderHeight)
+    let canStaySticky = hasFullStickySpace
+    let isTabLockedSticky = lockedStickyWhenSwitchingTab && canStaySticky
     let effectiveCollapseOffset: CGFloat =
       isTabLockedSticky
       ? max(scrollOffset, tabSwitchCollapseOffset ?? (stickyThreshold + 130))
       : scrollOffset
     let artistCollapse = DetailHeaderCollapse.progress(scrollOffset: effectiveCollapseOffset)
-    let showArtistStickyHeader = scrollOffset > stickyThreshold || isTabLockedSticky
+    let showArtistStickyHeader = (scrollOffset > (stickyThreshold + 12) && canStaySticky) || isTabLockedSticky
     let backdropHeight = HeroHeaderBackdropLayout.backdropHeight(
       for: .artist,
       usesWideHero: usesWideHero,
@@ -3429,7 +3433,6 @@ struct ArtistDetailView: View {
               }
             )
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, showArtistStickyHeader ? 44 : 0)
             .listRowSeparator(.hidden)
             .listRowInsets(
               EdgeInsets(
@@ -3454,39 +3457,29 @@ struct ArtistDetailView: View {
         }
         .onChange(of: selectedTab) { previousTab, nextTab in
           tabScrollOffsets[previousTab] = scrollOffset
-          let wasSticky = scrollOffset > stickyThreshold || lockedStickyWhenSwitchingTab
+          let stickyHeaderHeight: CGFloat = 84
+          let hasScrollSpaceForTarget = maxScrollableOffset > (stickyThreshold + stickyHeaderHeight)
+          let wasSticky = (scrollOffset > (stickyThreshold + 12) || lockedStickyWhenSwitchingTab) && hasScrollSpaceForTarget
+
           if wasSticky {
             lockedStickyWhenSwitchingTab = true
             tabSwitchCollapseOffset = max(
               scrollOffset,
               tabSwitchCollapseOffset ?? (stickyThreshold + 130)
             )
+          } else {
+            lockedStickyWhenSwitchingTab = false
+            tabSwitchCollapseOffset = nil
           }
 
-          let savedOffset = tabScrollOffsets[nextTab] ?? 0
           isRestoringTabScroll = true
           DispatchQueue.main.async {
-            if savedOffset > stickyThreshold {
-              if nextTab == .songs, let firstTrack = currentSnapshot.trackItems.first {
-                let approxRowHeight: CGFloat = 56
-                let rowIndex = min(
-                  max(0, Int((savedOffset - stickyThreshold) / approxRowHeight)),
-                  max(0, currentSnapshot.trackItems.count - 1)
-                )
-                let targetID =
-                  rowIndex < currentSnapshot.trackItems.count
-                  ? "artist-track-\(currentSnapshot.trackItems[rowIndex].id)"
-                  : "artist-track-\(firstTrack.id)"
-                scrollProxy.scrollTo(targetID, anchor: .top)
-              } else {
-                scrollProxy.scrollTo("artist-detail-tab-anchor", anchor: .top)
-              }
-            } else if wasSticky {
+            if wasSticky {
               scrollProxy.scrollTo("artist-detail-tab-anchor", anchor: .top)
             } else {
               scrollProxy.scrollTo("artist-detail-top-anchor", anchor: .top)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
               isRestoringTabScroll = false
             }
           }
@@ -3510,6 +3503,22 @@ struct ArtistDetailView: View {
         }
       }
       .modifier(DetailScrollOffsetModifier(scrollOffset: $scrollOffset))
+      .onScrollGeometryChange(for: CGFloat.self) { geo in
+        max(
+          0,
+          geo.contentSize.height - geo.containerSize.height
+            + geo.contentInsets.top + geo.contentInsets.bottom
+        )
+      } action: { _, maxOffset in
+        let rounded = (maxOffset * 2).rounded() / 2
+        if maxScrollableOffset != rounded {
+          maxScrollableOffset = rounded
+          if !isRestoringTabScroll && rounded <= (stickyThreshold + stickyHeaderHeight) {
+            lockedStickyWhenSwitchingTab = false
+            tabSwitchCollapseOffset = nil
+          }
+        }
+      }
       .listStyle(.plain)
       .hiddenScrollBackgroundIfThemed(themeManager)
       .scrollContentBackground(.hidden)
@@ -3559,12 +3568,16 @@ struct ArtistDetailView: View {
       lockedStickyWhenSwitchingTab = false
       tabSwitchCollapseOffset = nil
       isRestoringTabScroll = false
+      maxScrollableOffset = .greatestFiniteMagnitude
       refreshSnapshotIfNeeded()
     }
     .onChange(of: scrollOffset) { oldOffset, newOffset in
       guard !isRestoringTabScroll else { return }
       tabScrollOffsets[selectedTab] = newOffset
-      if newOffset <= 4, oldOffset > newOffset, oldOffset < 60 {
+      let stickyHeaderHeight: CGFloat = 84
+      if (newOffset <= max(4, stickyThreshold - 20) && oldOffset > newOffset)
+        || maxScrollableOffset <= (stickyThreshold + stickyHeaderHeight)
+      {
         lockedStickyWhenSwitchingTab = false
         tabSwitchCollapseOffset = nil
       }
