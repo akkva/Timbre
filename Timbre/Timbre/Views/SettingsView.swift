@@ -31,6 +31,8 @@ struct SettingsView: View {
   @State private var folderImportError: String?
   @State private var lyricsPreferences = LyricsPreferencesStore()
   @AppStorage(SyllableAnimationStyle.storageKey) private var syllableAnimationRaw = SyllableAnimationStyle.standard.rawValue
+  @AppStorage(LyricsTranslationKeys.onlyCurrentLineTranslation) private var onlyCurrentLineTranslation = false
+  @AppStorage(LyricsTranslationKeys.dimNonHighlightedLines) private var dimNonHighlightedLines = false
 
   @State private var draftFontSize: Double?
   @State private var isEditingFontSize = false
@@ -166,6 +168,16 @@ struct SettingsView: View {
         .labelsHidden()
         .pickerStyle(.menu)
       }
+
+      Toggle(
+        L10n.tr("Only Show Current Line Translation"),
+        isOn: onlyCurrentLineTranslationBinding
+      )
+
+      Toggle(
+        L10n.tr("Dim Non-Highlighted Lines"),
+        isOn: dimNonHighlightedLinesBinding
+      )
 
       if let controller = desktopLyricsController {
         AppDivider(preset: .section())
@@ -684,6 +696,20 @@ struct SettingsView: View {
           object: newValue.rawValue
         )
       }
+    )
+  }
+
+  private var onlyCurrentLineTranslationBinding: Binding<Bool> {
+    Binding(
+      get: { onlyCurrentLineTranslation },
+      set: { onlyCurrentLineTranslation = $0 }
+    )
+  }
+
+  private var dimNonHighlightedLinesBinding: Binding<Bool> {
+    Binding(
+      get: { dimNonHighlightedLines },
+      set: { dimNonHighlightedLines = $0 }
     )
   }
 

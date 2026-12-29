@@ -444,6 +444,8 @@ enum L10n {
     "Lyrics Sources": "歌词来源",
     "Prefer Syllable-Synced Lyrics": "优先逐字歌词",
     "Auto-Search Online Lyrics": "自动搜索在线歌词",
+    "Only Show Current Line Translation": "仅显示当前行翻译",
+    "Dim Non-Highlighted Lines": "淡化非高亮行",
     "Ignores whether Local Files is enabled below and searches online automatically.":
       "忽略下方是否启用本地文件，自动在线搜索。",
     "Priority": "优先级",

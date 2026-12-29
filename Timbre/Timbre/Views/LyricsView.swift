@@ -37,6 +37,12 @@ private struct LyricsInlineNavTitleModifier: ViewModifier {
   }
 }
 
+enum LyricsTranslationKeys {
+  static let showTranslation = "timbre.lyrics.showTranslation"
+  static let onlyCurrentLineTranslation = "timbre.lyrics.onlyCurrentLineTranslation"
+  static let dimNonHighlightedLines = "timbre.lyrics.dimNonHighlightedLines"
+}
+
 enum SyllableAnimationStyle: String, CaseIterable, Identifiable {
   case standard
   case bouncingNotes
@@ -93,7 +99,9 @@ struct LyricsView: View {
   @Environment(\.miniPlayerLyricsHighlightColor) private var miniPlayerHighlightColor
   @Environment(\.isFullPlayerLyrics) private var isFullPlayerLyrics
 
-  @AppStorage("timbre.lyrics.showTranslation") private var showTranslation = true
+  @AppStorage(LyricsTranslationKeys.showTranslation) private var showTranslation = true
+  @AppStorage(LyricsTranslationKeys.onlyCurrentLineTranslation) private var onlyCurrentLineTranslation = false
+  @AppStorage(LyricsTranslationKeys.dimNonHighlightedLines) private var dimNonHighlightedLines = false
   @AppStorage(SyllableAnimationStyle.storageKey) private var syllableAnimationRaw = SyllableAnimationStyle.standard.rawValue
   @State private var lyricsPreferences = LyricsPreferencesStore()
   @State private var lyrics: Lyrics?
@@ -655,6 +663,8 @@ struct LyricsView: View {
       currentTime: player?.currentTime ?? 0,
       isPlaying: player?.isPlaying ?? false,
       showTranslation: showTranslation,
+      onlyCurrentLineTranslation: onlyCurrentLineTranslation,
+      dimNonHighlightedLines: dimNonHighlightedLines,
       fontSize: timedLyricBaseFontSize,
       horizontalAlignment: lyricHorizontalAlignment,
       frameAlignment: lyricFrameAlignment,
@@ -875,6 +885,8 @@ private struct TimedLyricsScrollView: View {
   let currentTime: TimeInterval
   let isPlaying: Bool
   let showTranslation: Bool
+  let onlyCurrentLineTranslation: Bool
+  let dimNonHighlightedLines: Bool
   let fontSize: CGFloat
   let horizontalAlignment: HorizontalAlignment
   let frameAlignment: Alignment
@@ -1027,6 +1039,8 @@ private struct TimedLyricsScrollView: View {
           let distance = abs(index - anchorIndex)
           let lineOpacity = isSyllableCurrent ? 1.0 : opacityForLine(isCurrent: isCurrent, distance: distance)
           let lineScale = isSyllableCurrent ? 1.0 : scaleForLine(isCurrent: isCurrent, distance: distance)
+          let shouldShowLineTranslation =
+            showTranslation && (!onlyCurrentLineTranslation || isCurrent)
 
           VStack(alignment: horizontalAlignment, spacing: 8) {
             LyricLineRowView(
@@ -1035,6 +1049,7 @@ private struct TimedLyricsScrollView: View {
               currentTime: isCurrent ? currentTime : 0,
               isPlaying: isCurrent && isPlaying,
               isCurrent: isCurrent,
+              dimNonHighlightedLines: dimNonHighlightedLines,
               fontSize: fontSize,
               horizontalAlignment: horizontalAlignment,
               textAlignment: textAlignment,
@@ -1046,26 +1061,34 @@ private struct TimedLyricsScrollView: View {
             .fixedSize(horizontal: false, vertical: true)
             .layoutPriority(2)
 
-            if showTranslation, !group.translations.isEmpty {
-              ForEach(Array(group.translations.enumerated()), id: \.offset) { _, translation in
-                Text(translation)
-                  .font(
-                    .system(
-                      size: max(13, fontSize * 0.74),
-                      weight: isCurrent ? .semibold : .regular
+            if shouldShowLineTranslation, !group.translations.isEmpty {
+              VStack(alignment: horizontalAlignment, spacing: 4) {
+                ForEach(Array(group.translations.enumerated()), id: \.offset) { _, translation in
+                  Text(translation)
+                    .font(
+                      .system(
+                        size: max(13, fontSize * 0.74),
+                        weight: isCurrent ? .semibold : .regular
+                      )
                     )
-                  )
-                  .foregroundStyle(
-                    isCurrent ? accentColor.opacity(0.92) : Color.secondary.opacity(0.78)
-                  )
-                  .transaction { $0.animation = nil }
-                  .multilineTextAlignment(textAlignment)
-                  .frame(maxWidth: .infinity, alignment: frameAlignment)
-                  .fixedSize(horizontal: false, vertical: true)
-                  .layoutPriority(1)
+                    .foregroundStyle(
+                      isCurrent ? accentColor.opacity(0.92) : Color.secondary.opacity(0.78)
+                    )
+                    .transaction { $0.animation = nil }
+                    .multilineTextAlignment(textAlignment)
+                    .frame(maxWidth: .infinity, alignment: frameAlignment)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(1)
+                }
               }
+              .transition(
+                reduceMotion
+                  ? .opacity
+                  : .opacity.combined(with: .move(edge: .top))
+              )
             }
           }
+          .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isCurrent)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: frameAlignment)
           .opacity(lineOpacity)
@@ -1143,6 +1166,7 @@ private struct LyricLineRowView: View {
   let currentTime: TimeInterval
   let isPlaying: Bool
   let isCurrent: Bool
+  let dimNonHighlightedLines: Bool
   let fontSize: CGFloat
   let horizontalAlignment: HorizontalAlignment
   let textAlignment: TextAlignment
@@ -1150,11 +1174,15 @@ private struct LyricLineRowView: View {
   let syllableStyle: SyllableAnimationStyle
   let reduceMotion: Bool
 
+  private var inactiveColor: Color {
+    dimNonHighlightedLines ? Color.secondary.opacity(0.78) : Color.secondary
+  }
+
   var body: some View {
     if line.text.isEmpty && line.syllables.isEmpty {
       Text("♪")
         .font(.system(size: fontSize, weight: isCurrent ? .bold : .medium))
-        .foregroundStyle(isCurrent ? accentColor : Color.secondary)
+        .foregroundStyle(isCurrent ? accentColor : inactiveColor)
         .transaction { $0.animation = nil }
     } else if isCurrent && !line.syllables.isEmpty {
       SmoothSyllableLineView(
@@ -1171,7 +1199,7 @@ private struct LyricLineRowView: View {
     } else {
       Text(line.text)
         .font(.system(size: fontSize, weight: isCurrent ? .bold : .medium))
-        .foregroundStyle(isCurrent ? accentColor : Color.secondary)
+        .foregroundStyle(isCurrent ? accentColor : inactiveColor)
         .transaction { $0.animation = nil }
     }
   }
