@@ -670,7 +670,9 @@ struct CombinedSidePaneCapsule: View {
       .accessibilityLabel(
         selection == .lyrics ? L10n.tr("Switch to Queue") : L10n.tr("Switch to Lyrics")
       )
-      .help(nextPane.localizedTitle)
+      .help(
+        selection == .queue ? L10n.tr("Switch to Lyrics") : L10n.tr("Switch to Queue")
+      )
       .onHover { isHoveredToggle = $0 }
 
       Button(action: performClose) {
