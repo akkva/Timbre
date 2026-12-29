@@ -88,6 +88,11 @@ struct TrackRow: View {
   var onArtworkTap: (() -> Void)? = nil
   var isRowHovered: Bool = false
   var showsHoverPlayButton: Bool = false
+  var hidesDuration: Bool = false
+  var inlineStatusInSubtitle: Bool = false
+  var showsArtworkDragHandleOnHover: Bool = false
+  var dragPayload: String? = nil
+  var onDragStart: ((String) -> Void)? = nil
   var cursorSyncToken: Int = 0
 
   @Environment(LibraryStore.self) private var library
@@ -119,21 +124,34 @@ struct TrackRow: View {
           .truncationMode(.tail)
         if showsSubtitle {
           let subtitleLabel = subtitle ?? L10n.displayArtist(track.artist)
-          if let onArtistTap {
-            HoverLinkButton(
-              label: subtitleLabel,
-              font: .subheadline,
-              baseColor: Color(nsColor: .secondaryLabelColor),
-              hoverColor: .primary,
-              lineLimit: 1,
-              syncToken: cursorSyncToken,
-              action: onArtistTap
-            )
-          } else {
-            Text(subtitleLabel)
-              .font(.subheadline)
-              .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-              .lineLimit(1)
+          HStack(spacing: 6) {
+            if let onArtistTap {
+              HoverLinkButton(
+                label: subtitleLabel,
+                font: .subheadline,
+                baseColor: Color(nsColor: .secondaryLabelColor),
+                hoverColor: .primary,
+                lineLimit: 1,
+                syncToken: cursorSyncToken,
+                action: onArtistTap
+              )
+            } else {
+              Text(subtitleLabel)
+                .font(.subheadline)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .lineLimit(1)
+            }
+            if inlineStatusInSubtitle && isCurrent {
+              let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(activeTint)
+              if #available(macOS 14.0, *) {
+                indicator.symbolEffect(
+                  .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
+              } else {
+                indicator
+              }
+            }
           }
         }
       }
@@ -188,34 +206,37 @@ struct TrackRow: View {
           .frame(width: playCountColumnWidth, alignment: .trailing)
           .layoutPriority(1)
       }
-      HStack(spacing: 6) {
-        Spacer(minLength: 0)
-        if isCurrent {
-          let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
-            .foregroundStyle(activeTint)
-          if #available(macOS 14.0, *) {
-            indicator.symbolEffect(
-              .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
-          } else {
-            indicator
+      if !hidesDuration || trailingAccessory != nil || (!inlineStatusInSubtitle && isCurrent) {
+        HStack(spacing: 6) {
+          Spacer(minLength: 0)
+          if !inlineStatusInSubtitle && isCurrent {
+            let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
+              .foregroundStyle(activeTint)
+            if #available(macOS 14.0, *) {
+              indicator.symbolEffect(
+                .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
+            } else {
+              indicator
+            }
+          }
+          if let trailingAccessory {
+            trailingAccessory
+          }
+          if !hidesDuration {
+            Text(formatTime(track.duration))
+              .font(.subheadline.monospacedDigit())
+              .foregroundStyle(isCurrent ? activeTint : .secondary)
+              .lineLimit(1)
+              .fixedSize(horizontal: true, vertical: false)
           }
         }
-        if let trailingAccessory {
-          trailingAccessory
-        }
-        Text(formatTime(track.duration))
-          .font(.subheadline.monospacedDigit())
-          .foregroundStyle(isCurrent ? activeTint : .secondary)
-          .lineLimit(1)
-          .fixedSize(horizontal: true, vertical: false)
+        .frame(width: albumColumnText != nil ? 96 : nil, alignment: .trailing)
       }
-      .frame(width: albumColumnText != nil ? 96 : nil, alignment: .trailing)
     }
     .contentShape(Rectangle())
     .opacity(available ? 1 : 0.4)
   }
 
-  @ViewBuilder
   private func artworkCell(
     track: Track,
     isCurrent: Bool,
@@ -413,6 +434,8 @@ struct ReorderableTrackRow: View {
   var isSelecting: Bool = false
   var isSelected: Bool = false
   var onToggleSelect: (() -> Void)? = nil
+  var isFullPlayerInspector: Bool = false
+  var isRowHovered: Bool = false
   var onDropTargetChanged: ((Bool) -> Void)? = nil
   var showsDragHandle: Bool = true
 
@@ -458,7 +481,9 @@ struct ReorderableTrackRow: View {
             isPlayingTrack: isPlayingTrack,
             isAvailable: isAvailable,
             useNeutralTint: useNeutralTint,
-            neutralActiveColor: neutralActiveColor
+            neutralActiveColor: neutralActiveColor,
+            hidesDuration: isFullPlayerInspector,
+            inlineStatusInSubtitle: isFullPlayerInspector
           )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -484,11 +509,15 @@ struct ReorderableTrackRow: View {
       }
 
       if showsDragHandle && !isSelecting {
+        let isVisible = !isFullPlayerInspector || isRowHovered
         Image(systemName: "line.3.horizontal")
           .font(.caption)
           .foregroundStyle(.tertiary)
           .frame(width: 14, height: 22)
           .contentShape(Rectangle())
+          .opacity(isVisible ? 1 : 0)
+          .allowsHitTesting(isVisible)
+          .animation(.easeOut(duration: 0.14), value: isRowHovered)
           .draggable(dragPayload) {
             HStack(spacing: 8) {
               ArtworkView(artworkKey: track.artworkKey, size: 28, cornerRadius: 4)

@@ -188,8 +188,33 @@ private struct QueuesContentView: View {
 
     VStack(spacing: 0) {
       pinnedQueueHeader(canDeleteQueues: canDeleteQueues, viewed: viewed)
-      AppDivider(preset: .section())
+      if !isFullPlayerInspector {
+        AppDivider(preset: .section())
+      }
       queueTrackList(viewed: viewed)
+        .mask {
+          if isFullPlayerInspector {
+            VStack(spacing: 0) {
+              LinearGradient(
+                colors: [.clear, .black],
+                startPoint: .top,
+                endPoint: .bottom
+              )
+              .frame(height: 24)
+
+              Color.black
+
+              LinearGradient(
+                colors: [.black, .clear],
+                startPoint: .top,
+                endPoint: .bottom
+              )
+              .frame(height: 60)
+            }
+          } else {
+            Color.black
+          }
+        }
     }
     .background(containerBackground)
     .navigationTitle(L10n.tr("Queues"))
@@ -440,7 +465,8 @@ private struct QueuesContentView: View {
               }
             }
             .animation(.snappy(duration: 0.22), value: displayedIDs)
-            .padding(.vertical, 4)
+            .padding(.top, 4)
+            .padding(.bottom, isFullPlayerInspector ? 60 : 4)
           }
           .scrollContentBackground(.hidden)
           .hiddenScrollBackgroundIfThemed(themeManager)
@@ -667,7 +693,7 @@ private struct QueueTrackRowContainer: View {
       .background {
         if highlightColor != .clear {
           if isFullPlayerInspector {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
               .fill(highlightColor)
           } else {
             highlightColor
@@ -675,11 +701,12 @@ private struct QueueTrackRowContainer: View {
         }
       }
       .overlay(alignment: .bottom) {
-        if showsBottomDivider {
+        if showsBottomDivider && !isFullPlayerInspector {
           AppDivider(preset: .row(leadingIndent: 72))
             .allowsHitTesting(false)
         }
       }
+
       .onHover { hovering in
         withAnimation(.easeOut(duration: 0.12)) {
           isHovered = hovering
@@ -716,6 +743,8 @@ private struct QueueTrackRowContainer: View {
         onDragStart: onDragStart,
         onRemove: nil,
         removeHelp: L10n.tr("Remove from Queue"),
+        isFullPlayerInspector: isFullPlayerInspector,
+        isRowHovered: isHovered,
         onDropTargetChanged: { targeted in
           withAnimation(.easeOut(duration: 0.12)) {
             isDropTargeted = targeted

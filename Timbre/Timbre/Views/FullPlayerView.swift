@@ -494,19 +494,6 @@ struct FullPlayerView: View {
     }
   }
 
-  private func bottomFadeMask(height: CGFloat) -> some View {
-    let fadeHeight = max(min(58, height * 0.25), 0)
-    return VStack(spacing: 0) {
-      Color.black
-      LinearGradient(
-        colors: [.black, .clear],
-        startPoint: .top,
-        endPoint: .bottom
-      )
-      .frame(height: fadeHeight)
-    }
-  }
-
   private func refreshHeaderLyrics() async {
     guard let track = player?.currentTrack, let library else {
       headerLyrics = nil
@@ -545,6 +532,7 @@ struct FullPlayerView: View {
           .padding(.leading, 32)
           .padding(.trailing, 80)
           .padding(.top, 60)
+          .padding(.bottom, 60)
           .background(Color.clear)
           .opacity(isLyrics ? 1 : 0)
           .offset(x: reduceMotion ? 0 : (isLyrics ? 0 : -TimbreMotion.peerSlideOffset))
@@ -560,6 +548,7 @@ struct FullPlayerView: View {
         .padding(.leading, 32)
         .padding(.trailing, 80)
         .padding(.top, 60)
+        .padding(.bottom, 60)
         .modifier(InlineNavTitleDisplayModifier())
         .scrollContentBackground(.hidden)
         .background(Color.clear)
@@ -571,11 +560,6 @@ struct FullPlayerView: View {
           .allowsHitTesting(false)
         }
         .background(Color.clear)
-        .mask {
-          GeometryReader { proxy in
-            bottomFadeMask(height: proxy.size.height)
-          }
-        }
         .opacity(isQueue ? 1 : 0)
         .offset(x: reduceMotion ? 0 : (isQueue ? 0 : TimbreMotion.peerSlideOffset))
         .allowsHitTesting(isQueue)
@@ -584,8 +568,6 @@ struct FullPlayerView: View {
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color.clear)
       .clipped()
-
-
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .background(Color.clear)
@@ -723,6 +705,8 @@ struct CombinedSidePaneCapsule: View {
       isTransitioning ? nil : TimbreMotion.microInteraction(reduceMotion: reduceMotion),
       value: isHoveredClose
     )
+    .environment(\.colorScheme, .dark)
+    .preferredColorScheme(.dark)
     .onChange(of: isTransitioning) { _, active in
       if !active {
         isClosing = false
@@ -737,9 +721,10 @@ private struct TranslucentLGCircleModifier: ViewModifier {
 
   func body(content: Content) -> some View {
     Group {
-      if #available(macOS 26.0, *), !isTransitioning {
+      if #available(macOS 26.0, *) {
         content
           .glassEffect(.regular.tint(Color.white.opacity(0.07)).interactive(), in: .circle)
+          .opacity(isTransitioning ? 0.92 : 1.0)
       } else {
         content
           .background(Color.white.opacity(0.08), in: Circle())
@@ -769,9 +754,10 @@ private struct TranslucentLGCapsuleModifier: ViewModifier {
 
   func body(content: Content) -> some View {
     Group {
-      if #available(macOS 26.0, *), !isTransitioning {
+      if #available(macOS 26.0, *) {
         content
           .glassEffect(.regular.tint(Color.white.opacity(0.06)), in: .capsule)
+          .opacity(isTransitioning ? 0.92 : 1.0)
       } else {
         content
           .background(Capsule().fill(Color.white.opacity(0.07)))
