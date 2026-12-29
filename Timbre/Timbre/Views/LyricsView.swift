@@ -1328,7 +1328,7 @@ private struct SyllableCanvasLineView: View {
           }
           return 0
         }()
-        let glowRadius: CGFloat = isGlowPulse ? 12 : (isBouncing ? 6 : 0)
+        let glowRadius: CGFloat = isGlowPulse ? 6 : (isBouncing ? 3 : 0)
         let featherW: CGFloat = isGlowPulse ? 14 : (isBouncing ? 8 : 0)
 
         SyllableHighlightTokenView(
@@ -1443,7 +1443,7 @@ private struct SyllableHighlightTokenView: View {
         Text(text)
           .font(font)
           .foregroundStyle(.clear)
-          .shadow(color: glowColor.opacity(continuousGlowStrength), radius: 14, x: 0, y: 0)
+          .shadow(color: glowColor.opacity(continuousGlowStrength * 0.65), radius: 8, x: 0, y: 0)
           .fixedSize(horizontal: true, vertical: true)
           .allowsHitTesting(false)
       }
@@ -1542,7 +1542,7 @@ private struct SyllableFlowLayout: Layout {
     if let w = proposalWidth, w.isFinite, w > 40 {
       return max(40, w)
     }
-    return 320
+    return 200
   }
 
   private struct RowItem {

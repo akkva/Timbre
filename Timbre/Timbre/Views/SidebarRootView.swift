@@ -46,6 +46,9 @@ struct SidebarRootView: View {
   static let sidebarMaxWidth: CGFloat = 280
   static let threeColumnMinWidth: CGFloat = 1020
   static let floatingPlayerBottomClearance: CGFloat = 88
+  static let inspectorMinWidth: CGFloat = 240
+  static let inspectorDefaultWidth: CGFloat = 320
+  static let inspectorMaxWidth: CGFloat = 420
 
   static func shouldCollapseLeadingSidebar(
     forWindowWidth width: CGFloat,
@@ -81,6 +84,14 @@ struct SidebarRootView: View {
   @State private var isDropTargeted = false
   @State private var detailBounds = DetailHorizontalBounds()
   @State private var detailStackResetID = UUID()
+  @AppStorage("inspectorColumnWidth") private var savedInspectorColumnWidth: Double =
+    Double(SidebarRootView.inspectorDefaultWidth)
+
+  private var clampedInspectorColumnWidth: CGFloat {
+    let current = CGFloat(savedInspectorColumnWidth)
+    guard current.isFinite, current > 0 else { return Self.inspectorDefaultWidth }
+    return min(max(current, Self.inspectorMinWidth), Self.inspectorMaxWidth)
+  }
 
   init(
     initialWindowWidth: CGFloat = 0,
@@ -308,14 +319,12 @@ struct SidebarRootView: View {
           if !show { setSidePanel(nil) }
         })
     ) {
-      if isInspectorPresented {
-        inspectorContent
-          .transaction { transaction in
-            if !isInspectorTransitionActive {
-              transaction.animation = nil
-            }
+      inspectorContent
+        .transaction { transaction in
+          if !isInspectorTransitionActive {
+            transaction.animation = nil
           }
-      }
+        }
     }
   }
 
@@ -323,7 +332,11 @@ struct SidebarRootView: View {
   private var inspectorContent: some View {
     let base =
       panel
-      .inspectorColumnWidth(min: 280, ideal: 320, max: 340)
+      .inspectorColumnWidth(
+        min: Self.inspectorMinWidth,
+        ideal: clampedInspectorColumnWidth,
+        max: Self.inspectorMaxWidth
+      )
       .environment(library)
       .environment(player)
       .environment(queues)
