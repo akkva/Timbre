@@ -560,6 +560,8 @@ enum L10n {
     "Lyrics & Queue": "歌词与队列",
     "Switch to Lyrics": "切换到歌词",
     "Switch to Queue": "切换到队列",
+    "Switch to %@": "切换到 %@",
+    "Long press to close": "长按关闭",
     "Close Panel": "收起面板",
     "Play in New Queue": "在新队列中播放",
     "Song Info": "歌曲信息",
