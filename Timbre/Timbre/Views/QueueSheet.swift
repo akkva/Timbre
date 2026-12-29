@@ -181,6 +181,8 @@ private struct QueuesContentView: View {
   @State private var deleteFeedbackTrigger = 0
   @State private var previewTrackIDs: [String]?
   @State private var activeDragTrackID: String?
+  @State private var isManualScrolling = false
+  @State private var scrollGraceTask: Task<Void, Never>?
 
   var body: some View {
     let canDeleteQueues = !queues.queues.isEmpty
@@ -410,7 +412,7 @@ private struct QueuesContentView: View {
         let lastIndex = displayedIDs.count - 1
 
         ScrollViewReader { proxy in
-          ScrollView {
+          let baseScroll = ScrollView {
             LazyVStack(spacing: 0) {
               ForEach(Array(displayedIDs.enumerated()), id: \.element) { index, id in
                 let isRowActive = activeTrackIndex == index
@@ -471,6 +473,58 @@ private struct QueuesContentView: View {
           .scrollContentBackground(.hidden)
           .hiddenScrollBackgroundIfThemed(themeManager)
           .background(Color.clear)
+
+          let trackedScroll = Group {
+            if #available(macOS 15.0, *) {
+              baseScroll.onScrollPhaseChange { _, newPhase in
+                if newPhase == .interacting || newPhase == .decelerating {
+                  beginManualScrollGrace(activeTrackID: activeTrackID, proxy: proxy)
+                }
+              }
+            } else {
+              baseScroll.simultaneousGesture(
+                DragGesture(minimumDistance: 6).onChanged { _ in
+                  beginManualScrollGrace(activeTrackID: activeTrackID, proxy: proxy)
+                }
+              )
+            }
+          }
+
+          ZStack(alignment: .bottomTrailing) {
+            trackedScroll
+              .onAppear {
+                isManualScrolling = false
+                scrollGraceTask?.cancel()
+                if autoScrollToPlayingTrack, activeDragTrackID == nil, let targetID = activeTrackID {
+                  scheduleScrollToTrack(targetID, using: proxy, animated: false)
+                }
+              }
+              .onDisappear {
+                scrollGraceTask?.cancel()
+              }
+
+            if isManualScrolling, let targetID = activeTrackID, previewTrackIDs == nil {
+              Button {
+                locateCurrentTrack(in: targetID, using: proxy)
+              } label: {
+                Image(systemName: "arrow.uturn.backward")
+                  .font(.subheadline.weight(.semibold))
+                  .foregroundStyle(Color.primary)
+                  .frame(width: 36, height: 36)
+                  .contentShape(Circle())
+                  .applyQueueReturnCircleGlass(
+                    accentColor: chipAccentColor ?? themeManager.accentColor)
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel(L10n.tr("Return to current song"))
+              .help(L10n.tr("Return to current song"))
+              .frame(maxWidth: .infinity, alignment: .center)
+              .padding(.bottom, isFullPlayerInspector ? 74 : 46)
+              .transition(.opacity.combined(with: .scale(scale: 0.92)))
+              .zIndex(10)
+            }
+          }
+          .animation(.easeOut(duration: 0.18), value: isManualScrolling)
           .onChange(of: viewed.trackIDs) { _, newIDs in
             if activeDragTrackID == nil {
               previewTrackIDs = nil
@@ -478,13 +532,10 @@ private struct QueuesContentView: View {
               previewTrackIDs = newIDs
             }
           }
-          .onAppear {
-            if autoScrollToPlayingTrack, activeDragTrackID == nil, let targetID = activeTrackID {
-              scheduleScrollToTrack(targetID, using: proxy, animated: false)
-            }
-          }
           .onChange(of: activeTrackID) { _, newID in
-            guard autoScrollToPlayingTrack, activeDragTrackID == nil, let targetID = newID else {
+            guard autoScrollToPlayingTrack, !isManualScrolling, activeDragTrackID == nil,
+              let targetID = newID
+            else {
               return
             }
             scheduleScrollToTrack(targetID, using: proxy, animated: true)
@@ -492,12 +543,14 @@ private struct QueuesContentView: View {
           .onChange(of: viewed.id) { _, _ in
             previewTrackIDs = nil
             activeDragTrackID = nil
+            isManualScrolling = false
+            scrollGraceTask?.cancel()
             if autoScrollToPlayingTrack, let targetID = activeTrackID {
               scheduleScrollToTrack(targetID, using: proxy, animated: false)
             }
           }
           .onChange(of: autoScrollToPlayingTrack) { _, enabled in
-            if enabled, activeDragTrackID == nil, let targetID = activeTrackID {
+            if enabled, !isManualScrolling, activeDragTrackID == nil, let targetID = activeTrackID {
               scheduleScrollToTrack(targetID, using: proxy, animated: false)
             }
           }
@@ -516,6 +569,23 @@ private struct QueuesContentView: View {
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color.clear)
+    }
+  }
+
+  private func locateCurrentTrack(in activeTrackID: String, using proxy: ScrollViewProxy) {
+    scrollGraceTask?.cancel()
+    isManualScrolling = false
+    scrollToTrack(activeTrackID, using: proxy, animated: true)
+  }
+
+  private func beginManualScrollGrace(activeTrackID: String?, proxy: ScrollViewProxy) {
+    guard activeTrackID != nil else { return }
+    isManualScrolling = true
+    scrollGraceTask?.cancel()
+    scrollGraceTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(3.5))
+      guard !Task.isCancelled else { return }
+      isManualScrolling = false
     }
   }
 
@@ -619,6 +689,29 @@ private struct QueuesContentView: View {
   }
 }
 
+private extension View {
+  @ViewBuilder
+  func applyQueueReturnCircleGlass(accentColor: Color) -> some View {
+    if #available(macOS 26.0, *) {
+      self
+        .glassEffect(.regular.interactive(), in: .circle)
+        .overlay {
+          Circle()
+            .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.75)
+            .allowsHitTesting(false)
+        }
+    } else {
+      self
+        .background(.regularMaterial, in: Circle())
+        .overlay {
+          Circle()
+            .strokeBorder(accentColor.opacity(0.35), lineWidth: 0.75)
+            .allowsHitTesting(false)
+        }
+        .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+    }
+  }
+}
 
 private struct OptionalQueueTrackContextMenu: ViewModifier {
   let options: QueueRowContextMenuOptions
