@@ -982,6 +982,7 @@ private struct TimedLyricsScrollView: View {
                 )
                 .foregroundStyle(
                   isCurrent ? accentColor.opacity(0.88) : Color.secondary.opacity(0.82))
+                .transaction { $0.animation = nil }
                 .multilineTextAlignment(textAlignment)
                 .frame(maxWidth: .infinity, alignment: frameAlignment)
                 .fixedSize(horizontal: false, vertical: true)
@@ -1077,6 +1078,7 @@ private struct LyricLineRowView: View {
       Text("♪")
         .font(.system(size: fontSize, weight: isCurrent ? .bold : .medium))
         .foregroundStyle(isCurrent ? accentColor : Color.secondary)
+        .transaction { $0.animation = nil }
     } else if isCurrent && !line.syllables.isEmpty {
       SmoothSyllableLineView(
         line: line,
@@ -1093,6 +1095,7 @@ private struct LyricLineRowView: View {
       Text(line.text)
         .font(.system(size: fontSize, weight: isCurrent ? .bold : .medium))
         .foregroundStyle(isCurrent ? accentColor : Color.secondary)
+        .transaction { $0.animation = nil }
     }
   }
 }
