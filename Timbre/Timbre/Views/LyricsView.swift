@@ -1074,18 +1074,18 @@ private struct TimedLyricsScrollView: View {
                     .foregroundStyle(
                       isCurrent ? accentColor.opacity(0.92) : Color.secondary.opacity(0.78)
                     )
-                    .transaction { $0.animation = nil }
                     .multilineTextAlignment(textAlignment)
                     .frame(maxWidth: .infinity, alignment: frameAlignment)
                     .fixedSize(horizontal: false, vertical: true)
                     .layoutPriority(1)
                 }
               }
-              .transition(
-                reduceMotion
-                  ? .opacity
-                  : .opacity.combined(with: .move(edge: .top))
-              )
+              .transition(onlyCurrentLineTranslation ? .identity : .opacity)
+              .transaction { tx in
+                if onlyCurrentLineTranslation {
+                  tx.animation = nil
+                }
+              }
             }
           }
           .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isCurrent)
