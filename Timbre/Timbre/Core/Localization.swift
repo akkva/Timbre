@@ -916,12 +916,11 @@ enum L10n {
     "Queue Actions": "队列操作",
     "Swipe left on a queue to delete": "向左轻扫队列即可删除",
 
-    "Artist Splitting": "艺人拆分",
-    "Split Multiple Artists": "拆分多位艺人",
+    "Tag Splitting": "标签拆分",
     "Artist Separators": "拆分符号",
     "Protected Artists": "不拆分的艺人",
-    "Separate multiple entries with commas. Leave empty or turn off to keep the full artist name.":
-      "多个项目请用逗号分隔；留空或关闭则按完整艺人名显示。",
+    "Separate multiple entries with commas. Leave empty or turn off to keep the original value.":
+      "多个项目请用逗号分隔；留空或关闭则保留原值。",
     "Reset to Default Separators": "恢复默认设置",
   ]
 }

@@ -472,8 +472,8 @@ struct SettingsView: View {
 
   private var artistSplittingSectionCard: some View {
     VStack(alignment: .leading, spacing: 8) {
-      settingsCard(title: L10n.tr("Artist Splitting")) {
-        Toggle(L10n.tr("Split Multiple Artists"), isOn: artistSplitEnabledBinding)
+      settingsCard(title: L10n.tr("Tag Splitting")) {
+        Toggle(L10n.tr("Artist"), isOn: artistSplitEnabledBinding)
 
         VStack(alignment: .leading, spacing: 6) {
           Text(L10n.tr("Artist Separators"))
@@ -510,7 +510,7 @@ struct SettingsView: View {
 
       Text(
         L10n.tr(
-          "Separate multiple entries with commas. Leave empty or turn off to keep the full artist name."
+          "Separate multiple entries with commas. Leave empty or turn off to keep the original value."
         )
       )
       .font(.caption)
