@@ -39,6 +39,8 @@ struct SettingsView: View {
   @State private var isEditingFontSize = false
   @State private var draftPanelWidth: Double?
   @State private var isEditingPanelWidth = false
+  @State private var draftCrossfadeDuration: Double?
+  @State private var isEditingCrossfadeDuration = false
 
   var body: some View {
     if isSheet {
@@ -61,7 +63,7 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: 20) {
         librarySectionCard
         appearanceSectionCard
-        playbackSectionCard        
+        playbackSectionCard
         lyricsSectionCard
         artistSplittingSectionCard
         aboutSectionCard
@@ -120,11 +122,66 @@ struct SettingsView: View {
   // MARK: - Sections
 
   private var playbackSectionCard: some View {
-    settingsCard(title: L10n.tr("Playback")) {
+    let displayedCrossfade = draftCrossfadeDuration ?? player.crossfadeDuration
+
+    return settingsCard(title: L10n.tr("Playback")) {
       Toggle(
         L10n.tr("Prevent System Sleep While Playing"),
         isOn: $preventSystemSleepDuringPlayback
       )
+
+      AppDivider(preset: .section())
+
+      Toggle(
+        L10n.tr("Crossfade Songs"),
+        isOn: Binding(
+          get: { player.crossfadeEnabled },
+          set: { enabled in
+            player.crossfadeEnabled = enabled
+            if !enabled {
+              draftCrossfadeDuration = nil
+            }
+          }
+        )
+      )
+
+      if player.crossfadeEnabled {
+        VStack(alignment: .leading, spacing: 6) {
+          Slider(
+            value: Binding(
+              get: { displayedCrossfade },
+              set: { newValue in
+                let snapped = newValue.rounded()
+                draftCrossfadeDuration = snapped
+                if !isEditingCrossfadeDuration {
+                  player.crossfadeDuration = snapped
+                  draftCrossfadeDuration = nil
+                }
+              }
+            ),
+            in: PlayerController.crossfadeRange,
+            step: 1,
+            onEditingChanged: { editing in
+              isEditingCrossfadeDuration = editing
+              if !editing, let pending = draftCrossfadeDuration {
+                player.crossfadeDuration = pending.rounded()
+                draftCrossfadeDuration = nil
+              }
+            }
+          )
+
+          HStack {
+            Text("1")
+            Spacer()
+            Text(L10n.tr("%@ seconds", String(Int(displayedCrossfade.rounded()))))
+            Spacer()
+            Text("12")
+          }
+          .font(.caption)
+          .monospacedDigit()
+          .foregroundStyle(.secondary)
+        }
+      }
     }
   }
 

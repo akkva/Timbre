@@ -439,8 +439,12 @@ enum L10n {
     "Find Songs": "搜索歌曲",
     "Rescan Library": "重新扫描资料库",
     "View": "视图",
+
     "Playback": "播放",
     "Prevent System Sleep While Playing": "播放时阻止系统休眠",
+    "Crossfade Songs": "交叉渐入渐出歌曲",
+    "Crossfade Duration": "交叉渐入渐出时长",
+    "%@ seconds": "%@ 秒钟",
 
     "Lyrics Sources": "歌词来源",
     "Prefer Syllable-Synced Lyrics": "优先逐字歌词",

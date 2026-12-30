@@ -55,6 +55,8 @@ final class PlayerController {
     var presetName: String? = "Flat"
     var volume: Float? = nil
     var isMuted: Bool? = nil
+    var crossfadeEnabled: Bool? = nil
+    var crossfadeDuration: TimeInterval? = nil
   }
 
   enum SleepMode: Equatable {
@@ -96,7 +98,25 @@ final class PlayerController {
       persistSettings()
     }
   }
+  var crossfadeEnabled: Bool {
+    didSet {
+      syncCrossfadeConfig()
+      persistSettings()
+    }
+  }
+  var crossfadeDuration: TimeInterval {
+    didSet {
+      let clamped = Self.clampCrossfadeDuration(crossfadeDuration)
+      if crossfadeDuration != clamped {
+        crossfadeDuration = clamped
+        return
+      }
+      syncCrossfadeConfig()
+      persistSettings()
+    }
+  }
   @ObservationIgnored private var preMuteVolume: Float = 1.0
+  @ObservationIgnored private var isCrossfadingTransition = false
 
   @ObservationIgnored let library: LibraryStore
   @ObservationIgnored let queues: QueueStore
@@ -120,6 +140,7 @@ final class PlayerController {
   static let restartThreshold: TimeInterval = 3
   static let tickInterval: TimeInterval = 0.25
   static let recentAfter: TimeInterval = 5
+  static let crossfadeRange: ClosedRange<TimeInterval> = 1...12
 
   init(
     library: LibraryStore, queues: QueueStore, history: PlayHistoryStore, engine: AudioEngine,
@@ -142,14 +163,19 @@ final class PlayerController {
       volume = loadedVolume
       preMuteVolume = loadedVolume > 0 ? loadedVolume : 1.0
       isMuted = loadedSettings.isMuted ?? false
+      crossfadeEnabled = loadedSettings.crossfadeEnabled ?? false
+      crossfadeDuration = Self.clampCrossfadeDuration(loadedSettings.crossfadeDuration ?? 4)
     } else {
       eq = EQSettings()
       volume = 1.0
       preMuteVolume = 1.0
       isMuted = false
+      crossfadeEnabled = false
+      crossfadeDuration = 4
     }
     engine.apply(eq)
     applyEffectiveVolume()
+    syncCrossfadeConfig()
     engine.onTrackEnded = { [weak self] in self?.trackDidEnd() }
     engine.onIsPlayingChanged = { [weak self] playing in
       guard let self else { return }
@@ -183,6 +209,7 @@ final class PlayerController {
   }
 
   func shutdown() {
+    isCrossfadingTransition = false
     ticker?.invalidate()
     ticker = nil
     sleepTask?.cancel()
@@ -200,6 +227,7 @@ final class PlayerController {
   // MARK: Loading
 
   private func loadCurrent(autoplay: Bool, at position: TimeInterval) -> Bool {
+    isCrossfadingTransition = false
     isLoaded = false
     let previousTrackID = currentTrack?.id
     guard let activeQueue = queues.active,
@@ -253,6 +281,7 @@ final class PlayerController {
   private func startCurrent(
     autoplay: Bool, at position: TimeInterval = 0, startingFailures: Int = 0
   ) {
+    isCrossfadingTransition = false
     var failures = startingFailures
     var position = position
     while true {
@@ -281,6 +310,7 @@ final class PlayerController {
   }
 
   private func clearPlayback() {
+    isCrossfadingTransition = false
     engine.unload()
     isLoaded = false
     currentTrack = nil
@@ -393,6 +423,7 @@ final class PlayerController {
   }
 
   func pause() {
+    isCrossfadingTransition = false
     guard isPlaying else { return }
     engine.pause()
     isPlaying = false
@@ -403,6 +434,11 @@ final class PlayerController {
 
   func next() {
     let wasPlaying = isPlaying
+    if wasPlaying, crossfadeEnabled, !isCrossfadingTransition, sleepMode != .endOfTrack {
+      if attemptCrossfadeTransition(auto: false, fadeDuration: min(crossfadeDuration, 3)) {
+        return
+      }
+    }
     var advanced: String?
     queues.updateActive { advanced = $0.next(auto: false) }
     if advanced != nil { startCurrent(autoplay: wasPlaying) }
@@ -419,6 +455,7 @@ final class PlayerController {
   }
 
   func seek(to time: TimeInterval) {
+    isCrossfadingTransition = false
     guard isLoaded else { return }
     let clamped = min(max(time, 0), max(duration, 0))
     engine.seek(to: clamped)
@@ -471,6 +508,10 @@ final class PlayerController {
   }
 
   func trackDidEnd() {
+    if isCrossfadingTransition || engine.isCrossfading {
+      return
+    }
+    isCrossfadingTransition = false
     if isLoaded, !playCounted, let track = currentTrack { countPlay(track) }
     let stopAfter = sleepMode == .endOfTrack
     if stopAfter { setSleep(.off) }
@@ -486,6 +527,64 @@ final class PlayerController {
       persistPosition()
       updateNowPlaying()
     }
+  }
+
+  // MARK: Crossfade
+
+  private func maybeTriggerAutoCrossfade() {
+    guard crossfadeEnabled,
+      !isCrossfadingTransition,
+      isPlaying,
+      isLoaded,
+      sleepMode != .endOfTrack,
+      queues.active?.repeatMode != .one,
+      duration > crossfadeDuration + 1,
+      (duration - currentTime) <= crossfadeDuration
+    else { return }
+
+    _ = attemptCrossfadeTransition(auto: true, fadeDuration: crossfadeDuration)
+  }
+
+  @discardableResult
+  private func attemptCrossfadeTransition(auto: Bool, fadeDuration: TimeInterval) -> Bool {
+    guard let activeQueue = queues.active else { return false }
+    var previewQueue = activeQueue
+    guard let nextID = previewQueue.next(auto: auto),
+      nextID != currentTrack?.id,
+      let nextTrack = library.track(nextID),
+      let nextURL = library.url(for: nextTrack)
+    else { return false }
+
+    let outgoingTrack = currentTrack
+    let outgoingCounted = playCounted
+    isCrossfadingTransition = true
+
+    engine.crossfade(
+      to: nextURL,
+      duration: fadeDuration,
+      onSwitched: { [weak self] newDuration in
+        guard let self else { return }
+        if !outgoingCounted, let outgoingTrack {
+          self.countPlay(outgoingTrack)
+        }
+        self.queues.updateActive { _ = $0.next(auto: auto) }
+        self.currentTrack = nextTrack
+        self.duration = newDuration
+        self.currentTime = self.engine.currentTime
+        self.queues.setActivePosition(self.currentTime)
+        self.listened = 0
+        self.playCounted = false
+        self.markedRecent = false
+        self.isLoaded = true
+        self.isCrossfadingTransition = false
+        self.updateNowPlaying()
+        self.onTrackChangedNotification?(nextTrack, self.isPlaying)
+      },
+      onFailed: { [weak self] in
+        self?.isCrossfadingTransition = false
+      }
+    )
+    return true
   }
 
   // MARK: Queues
@@ -553,6 +652,7 @@ final class PlayerController {
   }
 
   private func pauseAndLoadFallbackAfterQueueRemoval() {
+    isCrossfadingTransition = false
     engine.unload()
     isLoaded = false
     isPlaying = false
@@ -665,8 +765,19 @@ final class PlayerController {
     return min(max(value, 0), 1)
   }
 
+  private static func clampCrossfadeDuration(_ value: TimeInterval) -> TimeInterval {
+    guard value.isFinite else { return 4 }
+    return min(max(value.rounded(), crossfadeRange.lowerBound), crossfadeRange.upperBound)
+  }
+
   private func applyEffectiveVolume() {
     engine.outputVolume = isMuted ? 0 : volume
+  }
+
+  private func syncCrossfadeConfig() {
+    engine.setCrossfadeConfig(
+      CrossfadeConfig(isEnabled: crossfadeEnabled, duration: crossfadeDuration)
+    )
   }
 
   private func persistSettings() {
@@ -676,7 +787,9 @@ final class PlayerController {
       gains: eq.gains,
       presetName: eq.presetName,
       volume: volume,
-      isMuted: isMuted
+      isMuted: isMuted,
+      crossfadeEnabled: crossfadeEnabled,
+      crossfadeDuration: crossfadeDuration
     )
     try? Persistence.save(file, to: settingsURL)
   }
@@ -774,6 +887,7 @@ final class PlayerController {
     }
     currentTime = engine.currentTime
     noteListening(Self.tickInterval)
+    maybeTriggerAutoCrossfade()
     tickCount += 1
     if tickCount % 20 == 0 { persistPosition(flush: tickCount % 120 == 0) }
   }
