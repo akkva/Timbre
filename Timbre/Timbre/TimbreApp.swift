@@ -57,6 +57,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     NSWindow.allowsAutomaticWindowTabbing = false
   }
 
+  func applicationWillTerminate(_ notification: Notification) {
+    appModel?.sleepAssertion.releaseIfNeeded()
+  }
+
   func attach(to window: NSWindow) {
     if window.identifier?.rawValue == "mini-player"
       || window.identifier?.rawValue == "equalizer"
@@ -260,6 +264,7 @@ final class AppModel {
   let updateManager: UpdateManager
   let equalizerWindow = EqualizerWindowController()
   let desktopLyricsWindow = DesktopLyricsWindowController()
+  let sleepAssertion = SleepAssertionController()
   var didRunInitialLoad = false
   var isMiniPlayerVisible = false
 
@@ -777,6 +782,7 @@ struct TimbreMacApp: App {
   @State private var deletePrompt = DeleteItemPrompt()
   @State private var spacebarMonitor: Any?
   @AppStorage("miniPlayerAlwaysOnTop") private var miniPlayerAlwaysOnTop = false
+  @AppStorage("preventSystemSleepDuringPlayback") private var preventSystemSleepDuringPlayback = false
   @State private var menuUpdateTrigger = UUID()
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openWindow) private var openWindow
@@ -836,6 +842,9 @@ struct TimbreMacApp: App {
           model.didRunInitialLoad = true
           model.isMiniPlayerPinned = miniPlayerAlwaysOnTop
           model.applyMiniPlayerWindowLevel()
+          model.sleepAssertion.sync(
+            shouldPreventSleep: preventSystemSleepDuringPlayback && model.player.isPlaying
+          )
           if model.desktopLyricsWindow.settings.isVisible {
             model.desktopLyricsWindow.restoreIfNeeded(model: model)
           }
@@ -869,6 +878,16 @@ struct TimbreMacApp: App {
         model.isMiniPlayerPinned = newValue
       }
       menuUpdateTrigger = UUID()
+    }
+    .onChange(of: preventSystemSleepDuringPlayback) { _, isEnabled in
+      model.sleepAssertion.sync(
+        shouldPreventSleep: isEnabled && model.player.isPlaying
+      )
+    }
+    .onChange(of: model.player.isPlaying) { _, isPlaying in
+      model.sleepAssertion.sync(
+        shouldPreventSleep: preventSystemSleepDuringPlayback && isPlaying
+      )
     }
     .commands {
       CommandGroup(replacing: .newItem) {

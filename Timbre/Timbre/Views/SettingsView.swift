@@ -33,6 +33,7 @@ struct SettingsView: View {
   @AppStorage(SyllableAnimationStyle.storageKey) private var syllableAnimationRaw = SyllableAnimationStyle.standard.rawValue
   @AppStorage(LyricsTranslationKeys.onlyCurrentLineTranslation) private var onlyCurrentLineTranslation = false
   @AppStorage(LyricsTranslationKeys.dimNonHighlightedLines) private var dimNonHighlightedLines = false
+  @AppStorage("preventSystemSleepDuringPlayback") private var preventSystemSleepDuringPlayback = false
 
   @State private var draftFontSize: Double?
   @State private var isEditingFontSize = false
@@ -60,6 +61,7 @@ struct SettingsView: View {
       VStack(alignment: .leading, spacing: 20) {
         librarySectionCard
         appearanceSectionCard
+        playbackSectionCard        
         lyricsSectionCard
         artistSplittingSectionCard
         aboutSectionCard
@@ -116,6 +118,15 @@ struct SettingsView: View {
   }
 
   // MARK: - Sections
+
+  private var playbackSectionCard: some View {
+    settingsCard(title: L10n.tr("Playback")) {
+      Toggle(
+        L10n.tr("Prevent System Sleep While Playing"),
+        isOn: $preventSystemSleepDuringPlayback
+      )
+    }
+  }
 
   private var lyricsSectionCard: some View {
     @Bindable var navigation = navigation

@@ -440,6 +440,7 @@ enum L10n {
     "Rescan Library": "重新扫描资料库",
     "View": "视图",
     "Playback": "播放",
+    "Prevent System Sleep While Playing": "播放时阻止系统休眠",
 
     "Lyrics Sources": "歌词来源",
     "Prefer Syllable-Synced Lyrics": "优先逐字歌词",
