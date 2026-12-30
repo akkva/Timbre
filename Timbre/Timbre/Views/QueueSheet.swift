@@ -174,6 +174,7 @@ private struct QueuesContentView: View {
   @Environment(\.themeManager) private var themeManager
   @Environment(\.toastManager) private var toastManager
   @Environment(\.colorScheme) private var colorScheme
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var renaming: PlayQueue?
   @State private var clearingQueue: PlayQueue?
   @State private var showQueueSwitcher = false
@@ -182,7 +183,9 @@ private struct QueuesContentView: View {
   @State private var previewTrackIDs: [String]?
   @State private var activeDragTrackID: String?
   @State private var isManualScrolling = false
-  @State private var scrollGraceTask: Task<Void, Never>?
+  @State private var isReturnButtonVisible = false
+  @State private var scrollButtonShowTask: Task<Void, Never>?
+  @State private var scrollButtonHideTask: Task<Void, Never>?
 
   var body: some View {
     let canDeleteQueues = !queues.queues.isEmpty
@@ -494,16 +497,19 @@ private struct QueuesContentView: View {
             trackedScroll
               .onAppear {
                 isManualScrolling = false
-                scrollGraceTask?.cancel()
+                isReturnButtonVisible = false
+                scrollButtonShowTask?.cancel()
+                scrollButtonHideTask?.cancel()
                 if autoScrollToPlayingTrack, activeDragTrackID == nil, let targetID = activeTrackID {
                   scheduleScrollToTrack(targetID, using: proxy, animated: false)
                 }
               }
               .onDisappear {
-                scrollGraceTask?.cancel()
+                scrollButtonShowTask?.cancel()
+                scrollButtonHideTask?.cancel()
               }
 
-            if isManualScrolling, let targetID = activeTrackID, previewTrackIDs == nil {
+            if isReturnButtonVisible, let targetID = activeTrackID, previewTrackIDs == nil {
               Button {
                 locateCurrentTrack(in: targetID, using: proxy)
               } label: {
@@ -520,11 +526,11 @@ private struct QueuesContentView: View {
               .help(L10n.tr("Return to current song"))
               .frame(maxWidth: .infinity, alignment: .center)
               .padding(.bottom, isFullPlayerInspector ? 74 : 46)
-              .transition(.opacity.combined(with: .scale(scale: 0.92)))
+              .transition(TimbreMotion.overlayBottomTransition(reduceMotion: reduceMotion))
               .zIndex(10)
             }
           }
-          .animation(.easeOut(duration: 0.18), value: isManualScrolling)
+          .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: isReturnButtonVisible)
           .onChange(of: viewed.trackIDs) { _, newIDs in
             if activeDragTrackID == nil {
               previewTrackIDs = nil
@@ -544,7 +550,9 @@ private struct QueuesContentView: View {
             previewTrackIDs = nil
             activeDragTrackID = nil
             isManualScrolling = false
-            scrollGraceTask?.cancel()
+            isReturnButtonVisible = false
+            scrollButtonShowTask?.cancel()
+            scrollButtonHideTask?.cancel()
             if autoScrollToPlayingTrack, let targetID = activeTrackID {
               scheduleScrollToTrack(targetID, using: proxy, animated: false)
             }
@@ -573,19 +581,37 @@ private struct QueuesContentView: View {
   }
 
   private func locateCurrentTrack(in activeTrackID: String, using proxy: ScrollViewProxy) {
-    scrollGraceTask?.cancel()
+    scrollButtonShowTask?.cancel()
+    scrollButtonHideTask?.cancel()
+    isReturnButtonVisible = false
     isManualScrolling = false
-    scrollToTrack(activeTrackID, using: proxy, animated: true)
+    withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
+      proxy.scrollTo(activeTrackID, anchor: UnitPoint(x: 0.5, y: 0.35))
+    }
   }
 
   private func beginManualScrollGrace(activeTrackID: String?, proxy: ScrollViewProxy) {
     guard activeTrackID != nil else { return }
     isManualScrolling = true
-    scrollGraceTask?.cancel()
-    scrollGraceTask = Task { @MainActor in
+    if isReturnButtonVisible {
+      scheduleReturnButtonAutoHide()
+      return
+    }
+    scrollButtonShowTask?.cancel()
+    scrollButtonShowTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(1.5))
+      guard !Task.isCancelled, isManualScrolling else { return }
+      isReturnButtonVisible = true
+      scheduleReturnButtonAutoHide()
+    }
+  }
+
+  private func scheduleReturnButtonAutoHide() {
+    scrollButtonHideTask?.cancel()
+    scrollButtonHideTask = Task { @MainActor in
       try? await Task.sleep(for: .seconds(3.5))
       guard !Task.isCancelled else { return }
-      isManualScrolling = false
+      isReturnButtonVisible = false
     }
   }
 

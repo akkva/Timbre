@@ -899,7 +899,9 @@ private struct TimedLyricsScrollView: View {
   let onSeek: (TimeInterval) -> Void
 
   @State private var isManualScrolling = false
-  @State private var scrollGraceTask: Task<Void, Never>?
+  @State private var isReturnButtonVisible = false
+  @State private var scrollButtonShowTask: Task<Void, Never>?
+  @State private var scrollButtonHideTask: Task<Void, Never>?
 
   private var displayGroups: [LyricDisplayGroup] {
     buildLyricDisplayGroups(from: lyrics.lines)
@@ -944,18 +946,23 @@ private struct TimedLyricsScrollView: View {
           }
           .onAppear {
             isManualScrolling = false
-            scrollGraceTask?.cancel()
+            isReturnButtonVisible = false
+            scrollButtonShowTask?.cancel()
+            scrollButtonHideTask?.cancel()
             if let activeID {
               proxy.scrollTo(activeID, anchor: .center)
             }
           }
           .onDisappear {
-            scrollGraceTask?.cancel()
+            scrollButtonShowTask?.cancel()
+            scrollButtonHideTask?.cancel()
           }
 
-        if isManualScrolling, let activeID {
+        if isReturnButtonVisible, let activeID {
           Button {
-            scrollGraceTask?.cancel()
+            scrollButtonShowTask?.cancel()
+            scrollButtonHideTask?.cancel()
+            isReturnButtonVisible = false
             isManualScrolling = false
             withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
               proxy.scrollTo(activeID, anchor: .center)
@@ -976,7 +983,7 @@ private struct TimedLyricsScrollView: View {
           .zIndex(10)
         }
       }
-      .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: isManualScrolling)
+      .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: isReturnButtonVisible)
     }
   }
 
@@ -1100,7 +1107,9 @@ private struct TimedLyricsScrollView: View {
             value: activeGroupIndex
           )
           .onTapGesture {
-            scrollGraceTask?.cancel()
+            scrollButtonShowTask?.cancel()
+            scrollButtonHideTask?.cancel()
+            isReturnButtonVisible = false
             isManualScrolling = false
             if let time = line.time {
               onSeek(time)
@@ -1146,14 +1155,29 @@ private struct TimedLyricsScrollView: View {
 
   private func beginManualScrollGrace(proxy: ScrollViewProxy) {
     isManualScrolling = true
-    scrollGraceTask?.cancel()
-    scrollGraceTask = Task { @MainActor in
+    if isReturnButtonVisible {
+      scheduleReturnButtonAutoHide(proxy: proxy)
+      return
+    }
+    scrollButtonShowTask?.cancel()
+    scrollButtonShowTask = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(1.5))
+      guard !Task.isCancelled, isManualScrolling else { return }
+      isReturnButtonVisible = true
+      scheduleReturnButtonAutoHide(proxy: proxy)
+    }
+  }
+
+  private func scheduleReturnButtonAutoHide(proxy: ScrollViewProxy) {
+    scrollButtonHideTask?.cancel()
+    scrollButtonHideTask = Task { @MainActor in
       try? await Task.sleep(for: .seconds(3.5))
       guard !Task.isCancelled else { return }
+      isReturnButtonVisible = false
       isManualScrolling = false
-      if let targetID = activeID {
-        withAnimation(scrollAnimation) {
-          proxy.scrollTo(targetID, anchor: .center)
+      if let activeID {
+        withAnimation(TimbreMotion.panelToggle(reduceMotion: reduceMotion)) {
+          proxy.scrollTo(activeID, anchor: .center)
         }
       }
     }
