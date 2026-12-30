@@ -820,6 +820,15 @@ struct TimbreMacApp: App {
         .applyTheme(model.theme)
         .task {
           appDelegate.appModel = model
+          PlaybackNotificationManager.shared.configure(appModel: model)
+          model.player.onTrackChangedNotification = { [weak library = model.library] track, isPlaying in
+            guard let library else { return }
+            PlaybackNotificationManager.shared.notifyTrackChanged(
+              track: track,
+              artwork: library.artwork,
+              isPlaying: isPlaying
+            )
+          }
           installSpacebarMonitorIfNeeded()
           model.startObservingWindows()
           model.refreshMiniPlayerVisibility()

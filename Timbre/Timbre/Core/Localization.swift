@@ -624,6 +624,7 @@ enum L10n {
     "Previous": "上一首",
     "Play or Pause": "播放或暂停",
     "Next": "下一首",
+    "Skip": "跳过",
     "Repeat": "循环播放",
     "Repeat Off": "关闭",
     "Repeat One": "单曲循环",

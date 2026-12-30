@@ -114,6 +114,7 @@ final class PlayerController {
   @ObservationIgnored private var commandTargets: [(MPRemoteCommand, Any)] = []
   @ObservationIgnored var nowProvider: () -> Date = Date.init
   @ObservationIgnored private var isRecoveringResume = false
+  @ObservationIgnored var onTrackChangedNotification: ((Track, Bool) -> Void)?
 
   static let maxConsecutiveFailures = 3
   static let restartThreshold: TimeInterval = 3
@@ -191,6 +192,7 @@ final class PlayerController {
     commandTargets = []
     engine.onTrackEnded = nil
     engine.onIsPlayingChanged = nil
+    onTrackChangedNotification = nil
     engine.unload()
     isPlaying = false
   }
@@ -199,6 +201,7 @@ final class PlayerController {
 
   private func loadCurrent(autoplay: Bool, at position: TimeInterval) -> Bool {
     isLoaded = false
+    let previousTrackID = currentTrack?.id
     guard let activeQueue = queues.active,
       let id = activeQueue.currentTrackID,
       let track = library.track(id)
@@ -222,6 +225,9 @@ final class PlayerController {
     if autoplay { startEngine() }
     isPlaying = engine.isPlaying
     updateNowPlaying()
+    if previousTrackID != track.id {
+      onTrackChangedNotification?(track, isPlaying)
+    }
     return true
   }
 
