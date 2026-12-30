@@ -524,6 +524,49 @@ extension Color {
   }
 }
 
+@MainActor
+final class SystemColorPanelCoordinator: NSObject {
+  static let shared = SystemColorPanelCoordinator()
+
+  private var onColorChanged: ((String) -> Void)?
+  private var isObserving = false
+
+  func present(initialHex: String, onChange: @escaping (String) -> Void) {
+    self.onColorChanged = onChange
+
+    let panel = NSColorPanel.shared
+    panel.showsAlpha = false
+    panel.isContinuous = true
+    if let initialColor = NSColor(hex: initialHex) {
+      panel.color = initialColor
+    }
+
+    if !isObserving {
+      NotificationCenter.default.addObserver(
+        self,
+        selector: #selector(colorDidChange(_:)),
+        name: NSColorPanel.colorDidChangeNotification,
+        object: panel
+      )
+      isObserving = true
+    }
+
+    panel.orderFront(nil)
+    panel.makeKeyAndOrderFront(nil)
+  }
+
+  func detach() {
+    onColorChanged = nil
+  }
+
+  @objc private func colorDidChange(_ notification: Notification) {
+    guard let panel = notification.object as? NSColorPanel,
+      let hex = panel.color.hexString
+    else { return }
+    onColorChanged?(hex)
+  }
+}
+
 enum ThemeAppearanceError: LocalizedError {
   case emptyImageData
   case unreadableImage
@@ -540,7 +583,7 @@ enum ThemeAppearanceError: LocalizedError {
 
 @MainActor @Observable
 final class ThemeManager {
-  nonisolated static let shared = ThemeManager(directory: Persistence.supportDirectory)
+  @MainActor static let shared = ThemeManager(directory: Persistence.supportDirectory)
 
   private(set) var settings: AppearanceSettings {
     get {
@@ -560,7 +603,7 @@ final class ThemeManager {
   @ObservationIgnored private let settingsURL: URL
   @ObservationIgnored private let appearanceDirectory: URL
 
-  nonisolated init(directory: URL) {
+  init(directory: URL) {
     self.directory = directory
     self.settingsURL = directory.appendingPathComponent("appearance.json")
     self.appearanceDirectory = directory.appendingPathComponent("Appearance", isDirectory: true)
@@ -816,6 +859,9 @@ final class ThemeManager {
   }
 
   func setForegroundPreset(_ preset: ForegroundColorPreset) {
+    if preset != .custom {
+      SystemColorPanelCoordinator.shared.detach()
+    }
     guard settings.foregroundPreset != preset else { return }
     settings.foregroundPreset = preset
     persist()
@@ -931,6 +977,7 @@ final class ThemeManager {
   }
 
   func resetToDefaults() {
+    SystemColorPanelCoordinator.shared.detach()
     removeBackgroundImageFiles(except: nil)
     settings = AppearanceSettings()
     persist()

@@ -339,63 +339,76 @@ struct SettingsView: View {
         foregroundPresetRow
       }
 
-      if themeManager.settings.foregroundPreset == .custom {
-        HSBColorPickerView(
-          title: L10n.tr("Custom Accent Color"),
-          hex: customAccentHexBinding
-        )
-      }
+    }
+  }
+
+  private func presentSystemColorPanel(initialHex: String) {
+    SystemColorPanelCoordinator.shared.present(initialHex: initialHex) { newHex in
+      themeManager.setCustomAccentHex(newHex)
     }
   }
 
   private var foregroundPresetRow: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 12) {
-        ForEach(ForegroundColorPreset.allCases) { preset in
-          let isSelected = themeManager.settings.foregroundPreset == preset
-          Button {
-            if preset == .custom && themeManager.settings.customAccentHex == nil {
-              themeManager.setCustomAccentHex(AppearanceSettings.defaultAccentHex)
-            } else {
-              themeManager.setForegroundPreset(preset)
-            }
-          } label: {
-            VStack(spacing: 5) {
-              ZStack {
-                foregroundSwatchFill(for: preset)
-                  .frame(width: 34, height: 34)
-                  .clipShape(Circle())
-                  .overlay {
-                    Circle()
-                      .strokeBorder(
-                        isSelected ? Color.primary : Color.primary.opacity(0.18),
-                        lineWidth: isSelected ? 2 : 0.75
-                      )
-                  }
-                if isSelected {
-                  Image(systemName: "checkmark")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.white)
-                } else if preset == .custom {
-                  Image(systemName: "paintpalette")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.white)
-                }
-              }
-              Text(preset.displayName)
-                .font(.caption2)
-                .foregroundStyle(isSelected ? themeManager.accentColor : .secondary)
-                .lineLimit(1)
-            }
-            .frame(minWidth: 52, minHeight: 52)
-            .contentShape(Rectangle())
+    HStack(spacing: 0) {
+      ForEach(ForegroundColorPreset.allCases) { preset in
+        let isSelected = themeManager.settings.foregroundPreset == preset
+        let swatchColor = swatchBaseColor(for: preset)
+
+        Button {
+          if preset == .custom {
+            let initialHex =
+              themeManager.settings.customAccentHex ?? AppearanceSettings.defaultAccentHex
+            themeManager.setCustomAccentHex(initialHex)
+            presentSystemColorPanel(initialHex: initialHex)
+          } else {
+            themeManager.setForegroundPreset(preset)
           }
-          .buttonStyle(.plain)
+        } label: {
+          VStack(spacing: 6) {
+            ZStack {
+              Circle()
+                .strokeBorder(
+                  isSelected ? swatchColor.opacity(0.85) : Color.clear,
+                  lineWidth: 1.75
+                )
+                .frame(width: 32, height: 32)
+
+              foregroundSwatchFill(for: preset)
+                .frame(width: 26, height: 26)
+                .clipShape(Circle())
+
+              if isSelected {
+                Image(systemName: "checkmark")
+                  .font(.system(size: 10.5, weight: .bold))
+                  .foregroundStyle(.white)
+              } else if preset == .custom {
+                Image(systemName: "eyedropper")
+                  .font(.system(size: 10, weight: .semibold))
+                  .foregroundStyle(.white)
+              }
+            }
+            .animation(.snappy(duration: 0.18), value: isSelected)
+
+            Text(preset.displayName)
+              .font(.caption2.weight(isSelected ? .semibold : .regular))
+              .foregroundStyle(isSelected ? Color.primary : Color.secondary)
+              .lineLimit(1)
+          }
+          .frame(maxWidth: .infinity)
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
       }
-      .padding(.vertical, 2)
     }
-    .frame(minWidth: 0, maxWidth: .infinity)
+    .padding(.vertical, 2)
+  }
+
+  private func swatchBaseColor(for preset: ForegroundColorPreset) -> Color {
+    if preset == .custom, let hex = themeManager.settings.customAccentHex, let c = Color(hex: hex) {
+      return c
+    }
+    return Color(hex: preset.accentHex ?? AppearanceSettings.defaultAccentHex)
+      ?? Color(hex: AppearanceSettings.defaultAccentHex)!
   }
 
   private var librarySectionCard: some View {
@@ -731,17 +744,6 @@ struct SettingsView: View {
     Binding(
       get: { library.artistSplitSettings.excludedArtistsText },
       set: { library.setArtistSplitExcludedArtistsText($0) }
-    )
-  }
-
-  private var customAccentHexBinding: Binding<String> {
-    Binding(
-      get: {
-        themeManager.settings.customAccentHex ?? AppearanceSettings.defaultAccentHex
-      },
-      set: { newHex in
-        themeManager.setCustomAccentHex(newHex)
-      }
     )
   }
 
