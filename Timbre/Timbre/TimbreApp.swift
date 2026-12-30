@@ -1,10 +1,57 @@
 import AppKit
 import SwiftUI
 
+private final class ToolbarContextMenuSuppressor: NSObject {
+  private var localMonitor: Any?
+  private weak var targetWindow: NSWindow?
+
+  init(window: NSWindow) {
+    self.targetWindow = window
+    super.init()
+    installMonitor()
+  }
+
+  deinit {
+    if let localMonitor {
+      NSEvent.removeMonitor(localMonitor)
+    }
+  }
+
+  private func installMonitor() {
+    localMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+      guard let self, let window = self.targetWindow, event.window === window else {
+        return event
+      }
+      let locationInWindow = event.locationInWindow
+      let titlebarHeight = window.frame.height - window.contentLayoutRect.height
+      if locationInWindow.y >= window.frame.height - max(titlebarHeight, 56) {
+        if let hitView = window.contentView?.hitTest(locationInWindow),
+          hitView.menu(for: event) != nil
+        {
+          return event
+        }
+        return nil
+      }
+      return event
+    }
+  }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   weak var mainWindow: NSWindow?
+  weak var appModel: AppModel?
   var minimumWindowSize = NSSize(width: 920, height: 600)
+  private var toolbarSuppressors: [ObjectIdentifier: ToolbarContextMenuSuppressor] = [:]
+  private var dockMenuController: DockMenuController?
+
+  func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+    guard let appModel else { return nil }
+    if dockMenuController == nil {
+      dockMenuController = DockMenuController(appModel: appModel)
+    }
+    return dockMenuController?.buildDockMenu()
+  }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSWindow.allowsAutomaticWindowTabbing = false
@@ -24,6 +71,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     window.tabbingMode = .disallowed
     window.isReleasedWhenClosed = false
     applyMinimumSize(to: window)
+
+    let key = ObjectIdentifier(window)
+    if toolbarSuppressors[key] == nil {
+      toolbarSuppressors[key] = ToolbarContextMenuSuppressor(window: window)
+    }
+    if let toolbar = window.toolbar {
+      toolbar.allowsUserCustomization = false
+    }
+    window.isExcludedFromWindowsMenu = true
+    window.collectionBehavior.remove(.managed)
   }
 
   func applyMinimumSize(to window: NSWindow) {
@@ -61,6 +118,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
+    let miniPlayers = NSApp.windows.filter { $0.identifier?.rawValue == "mini-player" }
+    if let activeMini = miniPlayers.first(where: { $0.isVisible || $0.isMiniaturized }) ?? miniPlayers.first {
+      if activeMini.isMiniaturized {
+        activeMini.deminiaturize(nil)
+      }
+      activeMini.makeKeyAndOrderFront(nil)
+      sender.activate(ignoringOtherApps: true)
+      return false
+    }
+
     if let mainWindow, !mainWindow.isVisible {
       applyMinimumSize(to: mainWindow)
       mainWindow.makeKeyAndOrderFront(nil)
@@ -239,6 +306,15 @@ final class AppModel {
     }
   }
 
+  func restoreMainWindowIfNeeded() {
+    guard let mainWindow = mainAppWindow() else { return }
+    if mainWindow.isMiniaturized {
+      mainWindow.deminiaturize(nil)
+    }
+    mainWindow.makeKeyAndOrderFront(nil)
+    NSApp.activate(ignoringOtherApps: true)
+  }
+
   func refreshMiniPlayerVisibility() {
     let visible = miniPlayerWindows().contains { $0.isVisible || $0.isMiniaturized }
     if isMiniPlayerVisible != visible {
@@ -316,10 +392,7 @@ final class AppModel {
         win.close()
       }
       isMiniPlayerVisible = false
-      if let mainWindow = mainAppWindow(), !mainWindow.isVisible {
-        mainWindow.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-      }
+      restoreMainWindowIfNeeded()
       return
     }
 
@@ -359,6 +432,15 @@ final class AppModel {
           if win?.identifier?.rawValue == "mini-player" {
             if name == NSWindow.willCloseNotification {
               self.saveMiniPlayerFrame(for: win)
+              try? await Task.sleep(for: .milliseconds(50))
+              let stillOpen = self.miniPlayerWindows().contains {
+                $0 !== win && ($0.isVisible || $0.isMiniaturized)
+              }
+              self.isMiniPlayerVisible = stillOpen
+              if !stillOpen {
+                self.restoreMainWindowIfNeeded()
+              }
+              return
             } else if name == NSWindow.didMoveNotification || name == NSWindow.didResizeNotification {
               self.scheduleSaveMiniPlayerFrame(for: win)
             }
@@ -409,6 +491,281 @@ extension EnvironmentValues {
   @Entry var desktopLyricsController: DesktopLyricsWindowController? = nil
   @Entry var desktopLyricsToggleHandler: ((Bool) -> Void)? = nil
   @Entry var miniPlayerToggleHandler: (() -> Void)? = nil
+}
+
+// MARK: - Dock Menu Integration
+
+@MainActor
+final class DockMenuController: NSObject, NSMenuDelegate {
+  private weak var appModel: AppModel?
+  private var currentTrackID: String?
+
+  init(appModel: AppModel) {
+    self.appModel = appModel
+    super.init()
+  }
+
+  func buildDockMenu() -> NSMenu {
+    let menu = NSMenu()
+    menu.autoenablesItems = false
+    menu.delegate = self
+
+    guard let model = appModel else { return menu }
+    let player = model.player
+    let library = model.library
+    let queue = model.queues.active
+    let track = player.currentTrack
+
+    let nowPlayingHeader = NSMenuItem(
+      title: L10n.tr("Now Playing"),
+      action: nil,
+      keyEquivalent: ""
+    )
+    nowPlayingHeader.isEnabled = false
+    menu.addItem(nowPlayingHeader)
+
+    if let track {
+      let titleItem = NSMenuItem(title: "  \(track.title)", action: nil, keyEquivalent: "")
+      titleItem.isEnabled = false
+      menu.addItem(titleItem)
+
+      let artistText = L10n.displayArtist(track.artist)
+      let artistItem = NSMenuItem(
+        title: "  \(artistText) — \(track.album)",
+        action: nil,
+        keyEquivalent: ""
+      )
+      artistItem.isEnabled = false
+      menu.addItem(artistItem)
+
+      currentTrackID = track.id
+
+      let isFav = library.isFavourite(track.id)
+      let favItem = NSMenuItem(
+        title: isFav ? L10n.tr("Remove from Favourites") : L10n.tr("Favourite"),
+        action: #selector(toggleFavourite(_:)),
+        keyEquivalent: ""
+      )
+      favItem.target = self
+      favItem.state = isFav ? .on : .off
+      menu.addItem(favItem)
+    } else {
+      let emptyItem = NSMenuItem(title: "  \(L10n.tr("Not Playing"))", action: nil, keyEquivalent: "")
+      emptyItem.isEnabled = false
+      menu.addItem(emptyItem)
+      currentTrackID = nil
+    }
+
+    menu.addItem(.separator())
+
+    let repeatSubmenu = NSMenu(title: L10n.tr("Repeat"))
+    repeatSubmenu.autoenablesItems = false
+    let currentRepeat = queue?.repeatMode ?? .off
+
+    let repeatOff = NSMenuItem(
+      title: repeatOptionTitle(.off, language: model.language),
+      action: #selector(setRepeatOff(_:)),
+      keyEquivalent: ""
+    )
+    repeatOff.target = self
+    repeatOff.state = currentRepeat == .off ? .on : .off
+    repeatOff.isEnabled = queue != nil
+    repeatSubmenu.addItem(repeatOff)
+
+    let repeatOne = NSMenuItem(
+      title: repeatOptionTitle(.one, language: model.language),
+      action: #selector(setRepeatOne(_:)),
+      keyEquivalent: ""
+    )
+    repeatOne.target = self
+    repeatOne.state = currentRepeat == .one ? .on : .off
+    repeatOne.isEnabled = queue != nil
+    repeatSubmenu.addItem(repeatOne)
+
+    let repeatAll = NSMenuItem(
+      title: repeatOptionTitle(.all, language: model.language),
+      action: #selector(setRepeatAll(_:)),
+      keyEquivalent: ""
+    )
+    repeatAll.target = self
+    repeatAll.state = currentRepeat == .all ? .on : .off
+    repeatAll.isEnabled = queue != nil
+    repeatSubmenu.addItem(repeatAll)
+
+    let repeatParent = NSMenuItem(title: L10n.tr("Repeat"), action: nil, keyEquivalent: "")
+    repeatParent.submenu = repeatSubmenu
+    menu.addItem(repeatParent)
+
+    let isShuffle = queue?.shuffle ?? false
+    let shuffleItem = NSMenuItem(
+      title: L10n.tr("Shuffle"),
+      action: #selector(toggleShuffle(_:)),
+      keyEquivalent: ""
+    )
+    shuffleItem.target = self
+    shuffleItem.state = isShuffle ? .on : .off
+    shuffleItem.isEnabled = queue != nil
+    menu.addItem(shuffleItem)
+
+    menu.addItem(.separator())
+
+    let playPauseItem = NSMenuItem(
+      title: player.isPlaying ? L10n.tr("Pause") : L10n.tr("Play"),
+      action: #selector(togglePlayPause(_:)),
+      keyEquivalent: ""
+    )
+    playPauseItem.target = self
+    playPauseItem.isEnabled = track != nil
+    menu.addItem(playPauseItem)
+
+    let nextItem = NSMenuItem(
+      title: L10n.tr("Next"),
+      action: #selector(playNextTrack(_:)),
+      keyEquivalent: ""
+    )
+    nextItem.target = self
+    nextItem.isEnabled = track != nil
+    menu.addItem(nextItem)
+
+    let prevItem = NSMenuItem(
+      title: L10n.tr("Previous"),
+      action: #selector(playPreviousTrack(_:)),
+      keyEquivalent: ""
+    )
+    prevItem.target = self
+    prevItem.isEnabled = track != nil
+    menu.addItem(prevItem)
+
+    menu.addItem(.separator())
+
+    if let track {
+      let goToMenu = NSMenu(title: L10n.tr("Go to"))
+      let goToArtist = NSMenuItem(
+        title: L10n.tr("Artist"),
+        action: #selector(goToArtist(_:)),
+        keyEquivalent: ""
+      )
+      goToArtist.target = self
+      goToMenu.addItem(goToArtist)
+
+      let goToAlbum = NSMenuItem(
+        title: L10n.tr("Album"),
+        action: #selector(goToAlbum(_:)),
+        keyEquivalent: ""
+      )
+      goToAlbum.target = self
+      goToMenu.addItem(goToAlbum)
+
+      let goToParent = NSMenuItem(title: L10n.tr("Go to"), action: nil, keyEquivalent: "")
+      goToParent.submenu = goToMenu
+      menu.addItem(goToParent)
+
+      if model.library.url(for: track) != nil {
+        let revealItem = NSMenuItem(
+          title: L10n.tr("Show in Finder"),
+          action: #selector(revealInFinder(_:)),
+          keyEquivalent: ""
+        )
+        revealItem.target = self
+        menu.addItem(revealItem)
+      }
+    }
+
+    return menu
+  }
+
+  private func repeatOptionTitle(
+    _ mode: RepeatMode,
+    language: LanguageManager
+  ) -> String {
+    let l10nKey: String
+    let englishTitle: String
+
+    switch mode {
+    case .off:
+      l10nKey = "Repeat Off"
+      englishTitle = "Off"
+    case .one:
+      l10nKey = "Repeat One"
+      englishTitle = "One"
+    case .all:
+      l10nKey = "Repeat All"
+      englishTitle = "All"
+    }
+
+    let localized = L10n.tr(l10nKey)
+    let langCode = language.effectiveLocale.language.languageCode?.identifier ?? "en"
+    if langCode.hasPrefix("en") || localized == l10nKey {
+      return englishTitle
+    }
+    return localized
+  }
+
+  @objc private func toggleFavourite(_ sender: Any?) {
+    guard let model = appModel, let id = currentTrackID else { return }
+    model.library.toggleFavourite(id)
+  }
+
+  @objc private func setRepeatOff(_ sender: Any?) {
+    applyRepeatMode(.off)
+  }
+
+  @objc private func setRepeatAll(_ sender: Any?) {
+    applyRepeatMode(.all)
+  }
+
+  @objc private func setRepeatOne(_ sender: Any?) {
+    applyRepeatMode(.one)
+  }
+
+  private func applyRepeatMode(_ target: RepeatMode) {
+    guard let model = appModel else { return }
+    var guardCount = 0
+    while model.queues.active?.repeatMode != target && guardCount < 4 {
+      model.player.cycleRepeat()
+      guardCount += 1
+    }
+  }
+
+  @objc private func toggleShuffle(_ sender: Any?) {
+    appModel?.player.toggleShuffle()
+  }
+
+  @objc private func togglePlayPause(_ sender: Any?) {
+    appModel?.player.togglePlayPause()
+  }
+
+  @objc private func playNextTrack(_ sender: Any?) {
+    appModel?.player.next()
+  }
+
+  @objc private func playPreviousTrack(_ sender: Any?) {
+    appModel?.player.previous()
+  }
+
+  @objc private func goToArtist(_ sender: Any?) {
+    guard let model = appModel, let track = model.player.currentTrack else { return }
+    model.restoreMainWindowIfNeeded()
+    model.navigation.navigateToArtist(track.artist)
+  }
+
+  @objc private func goToAlbum(_ sender: Any?) {
+    guard let model = appModel, let track = model.player.currentTrack else { return }
+    model.restoreMainWindowIfNeeded()
+    if let album = model.library.albums.first(where: {
+      $0.title == track.album && ($0.artist == track.albumArtist || $0.artist == track.artist)
+    }) ?? model.library.albums.first(where: { $0.title == track.album }) {
+      model.navigation.navigateToAlbum(album)
+    }
+  }
+
+  @objc private func revealInFinder(_ sender: Any?) {
+    guard let model = appModel,
+      let track = model.player.currentTrack,
+      let url = model.library.url(for: track)
+    else { return }
+    NSWorkspace.shared.activateFileViewerSelecting([url])
+  }
 }
 
 @main
@@ -462,6 +819,7 @@ struct TimbreMacApp: App {
         .environment(\.updateManager, model.updateManager)
         .applyTheme(model.theme)
         .task {
+          appDelegate.appModel = model
           installSpacebarMonitorIfNeeded()
           model.startObservingWindows()
           model.refreshMiniPlayerVisibility()
