@@ -552,7 +552,7 @@ final class DockMenuController: NSObject, NSMenuDelegate {
         keyEquivalent: ""
       )
       favItem.target = self
-      favItem.state = isFav ? .on : .off
+      favItem.state = .off
       menu.addItem(favItem)
     } else {
       let emptyItem = NSMenuItem(title: "  \(L10n.tr("Not Playing"))", action: nil, keyEquivalent: "")
