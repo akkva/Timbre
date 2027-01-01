@@ -1,14 +1,10 @@
 # Third-Party Notices
 
-Timbre is licensed under the GNU General Public License v3.0 (see [LICENSE](https://github.com/akkva/Timbre/blob/main/LICENSE)). Certain
-lyrics client concepts, decryption/parsing logic, or endpoint references draw from
-third-party repositories under their respective licenses, and inherited portions may also
-carry upstream notices:
+Timbre is licensed under the GNU General Public License v3.0 (see [LICENSE](https://github.com/akkva/Timbre/blob/main/LICENSE)). Certain lyrics client concepts, decryption/parsing logic, or endpoint references draw from third-party repositories under their respective licenses, and inherited portions may also carry upstream notices:
 
 ## Upstream Musico / MIT Notice (SEANPNEX)
 
-Portions of Timbre inherit from or build upon Musico (https://github.com/SEANPNEX/Musico),
-originally distributed under the MIT License:
+Portions of Timbre inherit from or build upon [Musico](https://github.com/SEANPNEX/Musico), distributed under the MIT License:
 
 ```text
 MIT License
@@ -36,9 +32,13 @@ SOFTWARE.
 
 ## LyricsKit (MPL-2.0)
 
-- Upstream: https://github.com/ddddxxx/LyricsKit
+- Upstream: [ddddxxx/LyricsKit](https://github.com/ddddxxx/LyricsKit)
   - Referenced for legacy NetEase and QQ Music lyrics lookup, entity decoding, and KLyric conversion concepts.
-- Fork: https://github.com/MxIris-LyricsX-Project/LyricsKit
+- Fork: [MxIris-LyricsX-Project/LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)
   - Referenced for the Kugou v3 / KRC pipeline and lyric parsing concepts.
+- License: [Mozilla Public License 2.0](https://www.mozilla.org/en-US/MPL/2.0/)
 
-Full Mozilla Public License 2.0 text: https://www.mozilla.org/en-US/MPL/2.0/
+## LRCLIB
+
+- Website: [lrclib.net](https://lrclib.net)
+  - Open synced-lyrics database used for lyrics retrieval.
