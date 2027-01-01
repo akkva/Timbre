@@ -38,10 +38,10 @@ cd Timbre
 
 ## Acknowledgments
 
-- Based on [Musico](https://github.com/SEANPNEX/Musico) (originally MIT-licensed), reimagined with a redesigned UI and interactions.
+- Based on [Musico](https://github.com/SEANPNEX/Musico), reimagined with a redesigned UI and interactions.
 - [LRCLIB](https://lrclib.net) — open synced-lyrics database.
-- [LyricsKit](https://github.com/ddddxxx/LyricsKit) (and [MxIris-LyricsX-Project/LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)) — referenced for lyrics provider implementations, decryption, and syllable parsing logic (MPL-2.0).
+- [LyricsKit](https://github.com/ddddxxx/LyricsKit) and [MxIris-LyricsX-Project/LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit) — referenced for lyrics provider implementations, decryption, and syllable parsing logic.
 
 ## License
 
-Timbre is licensed under the GNU General Public License v3.0 (see [LICENSE](https://github.com/akkva/Timbre/blob/main/LICENSE)). See [THIRD_PARTY_NOTICES](https://github.com/akkva/Timbre/blob/main/THIRD_PARTY_NOTICES.md) for upstream and third-party notices.
+Timbre is licensed under the GNU General Public License v3.0 (see [LICENSE](https://github.com/akkva/Timbre/blob/main/LICENSE)). See [THIRD_PARTY_NOTICES.md](https://github.com/akkva/Timbre/blob/main/THIRD_PARTY_NOTICES.md) for upstream and third-party notices.
