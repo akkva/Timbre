@@ -53,7 +53,9 @@ final class LibraryStore {
   private(set) var tracks: [Track] = [] { didSet { rebuildIndex() } }
   private(set) var albums: [Album] = []
   private(set) var artists: [String] = []
+  private(set) var genres: [String] = []
   private(set) var artistSplitSettings: ArtistSplitSettings = .default
+  private(set) var genreSplitSettings: GenreSplitSettings = .default
   private(set) var playlists: [Playlist] = []
   private(set) var favourites: Set<String> = []
   private(set) var favouritesSortOrder: TrackSortOrder = .custom
@@ -63,7 +65,9 @@ final class LibraryStore {
   @ObservationIgnored private var knownAppFolders: Set<String> = []
   @ObservationIgnored private var tracksBySplitArtist: [String: [Track]] = [:]
   @ObservationIgnored private var albumsBySplitArtist: [String: [Album]] = [:]
+  @ObservationIgnored private var tracksBySplitGenre: [String: [Track]] = [:]
   @ObservationIgnored private let splitSettingsKey = "library.artistSplitSettings"
+  @ObservationIgnored private let genreSplitSettingsKey = "library.genreSplitSettings"
   private(set) var isScanning = false
   private(set) var scanProgress: (done: Int, total: Int) = (0, 0)
   private var rootURLs: [UUID: URL] = [:]
@@ -112,6 +116,7 @@ final class LibraryStore {
     self.artwork = artwork
 
     loadArtistSplitSettings()
+    loadGenreSplitSettings()
 
     let file = Persistence.load(LibraryFile.self, from: libraryURL)
     rereadAll = file != nil && file?.readerVersion != Self.readerVersion
@@ -196,6 +201,53 @@ final class LibraryStore {
   func resetArtistSplitSettings() {
     artistSplitSettings = .default
     saveArtistSplitSettings()
+    rebuildIndex()
+  }
+
+  private func loadGenreSplitSettings() {
+    guard let data = UserDefaults.standard.data(forKey: genreSplitSettingsKey),
+      let decoded = try? JSONDecoder().decode(GenreSplitSettings.self, from: data)
+    else {
+      genreSplitSettings = .default
+      return
+    }
+    genreSplitSettings = decoded
+  }
+
+  private func saveGenreSplitSettings() {
+    if let data = try? JSONEncoder().encode(genreSplitSettings) {
+      UserDefaults.standard.set(data, forKey: genreSplitSettingsKey)
+    }
+  }
+
+  func setGenreSplitEnabled(_ enabled: Bool) {
+    guard genreSplitSettings.isEnabled != enabled else { return }
+    genreSplitSettings.isEnabled = enabled
+    saveGenreSplitSettings()
+    rebuildIndex()
+  }
+
+  func setGenreSplitSeparatorsText(_ text: String) {
+    guard genreSplitSettings.separatorsText != text else { return }
+    genreSplitSettings.separatorsText = text
+    saveGenreSplitSettings()
+    if genreSplitSettings.isEnabled {
+      rebuildIndex()
+    }
+  }
+
+  func setGenreSplitExcludedGenresText(_ text: String) {
+    guard genreSplitSettings.excludedGenresText != text else { return }
+    genreSplitSettings.excludedGenresText = text
+    saveGenreSplitSettings()
+    if genreSplitSettings.isEnabled {
+      rebuildIndex()
+    }
+  }
+
+  func resetGenreSplitSettings() {
+    genreSplitSettings = .default
+    saveGenreSplitSettings()
     rebuildIndex()
   }
 
@@ -894,6 +946,8 @@ final class LibraryStore {
     var groups: [String: [Track]] = [:]
     var artistMap: [String: [Track]] = [:]
     var allArtistNames = Set<String>()
+    var genreMap: [String: [Track]] = [:]
+    var allGenreNames = Set<String>()
 
     for track in tracks {
       groups["\(track.albumArtist)\u{1F}\(track.album)", default: []].append(track)
@@ -902,6 +956,12 @@ final class LibraryStore {
       for name in splitNames {
         allArtistNames.insert(name)
         artistMap[name, default: []].append(track)
+      }
+
+      let splitGenres = GenreSplitter.split(track.displayGenre, settings: genreSplitSettings)
+      for genre in splitGenres {
+        allGenreNames.insert(genre)
+        genreMap[genre, default: []].append(track)
       }
     }
 
@@ -945,6 +1005,8 @@ final class LibraryStore {
     albumsBySplitArtist = albumMap
     tracksBySplitArtist = artistMap
     artists = allArtistNames.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    tracksBySplitGenre = genreMap
+    genres = allGenreNames.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
   }
 
   func track(_ id: String) -> Track? { byID[id] }
@@ -983,6 +1045,10 @@ final class LibraryStore {
 
   func tracks(byArtist artist: String) -> [Track] {
     tracksBySplitArtist[artist] ?? []
+  }
+
+  func tracks(byGenre genre: String) -> [Track] {
+    tracksBySplitGenre[genre] ?? []
   }
 
   // MARK: Metadata editing & search
@@ -1298,9 +1364,10 @@ final class LibraryStore {
         $0.album.compare(needle, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
       }
     case .genre:
-      return tracks.filter {
-        $0.displayGenre.compare(needle, options: [.caseInsensitive, .diacriticInsensitive])
-          == .orderedSame
+      return tracks.filter { track in
+        GenreSplitter.split(track.displayGenre, settings: genreSplitSettings).contains {
+          $0.compare(needle, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }
       }
     }
   }

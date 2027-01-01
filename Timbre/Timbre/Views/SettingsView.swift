@@ -565,14 +565,46 @@ struct SettingsView: View {
           .disabled(!library.artistSplitSettings.isEnabled)
         }
 
+        AppDivider(preset: .section())
+
+        Toggle(L10n.tr("Genre"), isOn: genreSplitEnabledBinding)
+
+        VStack(alignment: .leading, spacing: 6) {
+          Text(L10n.tr("Genre Separators"))
+            .font(.subheadline.weight(.medium))
+          borderlessArtistTextField(
+            title: L10n.tr("Genre Separators"),
+            text: genreSplitSeparatorsBinding,
+            promptText: GenreSplitSettings.default.separatorsText
+          )
+          .disabled(!library.genreSplitSettings.isEnabled)
+        }
+
+        VStack(alignment: .leading, spacing: 6) {
+          Text(L10n.tr("Protected Genres"))
+            .font(.subheadline.weight(.medium))
+          borderlessArtistTextField(
+            title: L10n.tr("Protected Genres"),
+            text: genreSplitExcludedGenresBinding,
+            promptText: GenreSplitSettings.default.excludedGenresText
+          )
+          .disabled(!library.genreSplitSettings.isEnabled)
+        }
+
         HStack {
           Spacer()
           Button(L10n.tr("Reset to Default Separators")) {
             library.resetArtistSplitSettings()
+            library.resetGenreSplitSettings()
+            library.setArtistSplitEnabled(false)
+            library.setGenreSplitEnabled(false)
           }
           .buttonStyle(.bordered)
           .controlSize(.small)
-          .disabled(library.artistSplitSettings == .default)
+          .disabled(
+            library.artistSplitSettings == .default
+              && library.genreSplitSettings == .default
+          )
         }
       }
 
@@ -812,6 +844,27 @@ struct SettingsView: View {
     Binding(
       get: { library.artistSplitSettings.excludedArtistsText },
       set: { library.setArtistSplitExcludedArtistsText($0) }
+    )
+  }
+
+  private var genreSplitEnabledBinding: Binding<Bool> {
+    Binding(
+      get: { library.genreSplitSettings.isEnabled },
+      set: { library.setGenreSplitEnabled($0) }
+    )
+  }
+
+  private var genreSplitSeparatorsBinding: Binding<String> {
+    Binding(
+      get: { library.genreSplitSettings.separatorsText },
+      set: { library.setGenreSplitSeparatorsText($0) }
+    )
+  }
+
+  private var genreSplitExcludedGenresBinding: Binding<String> {
+    Binding(
+      get: { library.genreSplitSettings.excludedGenresText },
+      set: { library.setGenreSplitExcludedGenresText($0) }
     )
   }
 

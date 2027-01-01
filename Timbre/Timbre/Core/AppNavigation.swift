@@ -8,8 +8,8 @@ enum AppTab: String, Hashable, CaseIterable {
 
 @MainActor @Observable
 final class AppNavigation {
-  static let sidebarSelectionStorageKey = "appNavigation.sidebarSelection"
-  static let sidePanelStorageKey = "appNavigation.sidePanel"
+  nonisolated static let sidebarSelectionStorageKey = "appNavigation.sidebarSelection"
+  nonisolated static let sidePanelStorageKey = "appNavigation.sidePanel"
 
   var selectedTab: AppTab = .queues
   var foldersPath = NavigationPath()
@@ -127,6 +127,21 @@ final class AppNavigation {
     sidebarDetailPath = detailPath
   }
 
+  func navigateToGenre(_ genre: String) {
+    clearEmptySearchPresentationIfLeavingSongs()
+    isLyricsSourcesPresented = false
+    showPlayer = false
+    selectedTab = .library
+    librarySection = .genres
+    var detailPath = NavigationPath()
+    detailPath.append(GenreRoute(name: genre))
+    if sidebarSelection != .genres {
+      suppressNextSidebarSelectionReset = true
+      sidebarSelection = .genres
+    }
+    sidebarDetailPath = detailPath
+  }
+
   func navigateToPlaylist(_ ref: PlaylistRef) {
     clearEmptySearchPresentationIfLeavingSongs()
     isLyricsSourcesPresented = false
@@ -175,9 +190,11 @@ final class AppNavigation {
 
   private nonisolated static func storageKey(for item: SidebarItem) -> String? {
     switch item {
+    case .recentlyAdded: "recentlyAdded"
     case .songs: "songs"
     case .albums: "albums"
     case .artists: "artists"
+    case .genres: "genres"
     case .playlists: "playlists"
     case .favourites: "favourites"
     case .queues: "songs"
@@ -189,9 +206,11 @@ final class AppNavigation {
 
   private nonisolated static func sidebarItem(fromStorageKey key: String) -> SidebarItem? {
     switch key {
+    case "recentlyAdded": .recentlyAdded
     case "songs": .songs
     case "albums": .albums
     case "artists": .artists
+    case "genres": .genres
     case "playlists": .playlists
     case "favourites": .favourites
     case "queues": .songs
@@ -202,6 +221,10 @@ final class AppNavigation {
   }
 
   func requestSearchFocus() {
+    let isInTopLevelRecentlyAdded =
+      (sidebarSelection == .recentlyAdded)
+      && sidebarDetailPath.isEmpty
+      && libraryPath.isEmpty
     let isInTopLevelAlbums =
       (sidebarSelection == .albums || (selectedTab == .library && librarySection == .albums))
       && sidebarDetailPath.isEmpty
@@ -210,8 +233,12 @@ final class AppNavigation {
       (sidebarSelection == .artists || (selectedTab == .library && librarySection == .artists))
       && sidebarDetailPath.isEmpty
       && libraryPath.isEmpty
+    let isInTopLevelGenres =
+      (sidebarSelection == .genres || (selectedTab == .library && librarySection == .genres))
+      && sidebarDetailPath.isEmpty
+      && libraryPath.isEmpty
 
-    if isInTopLevelAlbums || isInTopLevelArtists {
+    if isInTopLevelRecentlyAdded || isInTopLevelAlbums || isInTopLevelArtists || isInTopLevelGenres {
       showPlayer = false
       currentPageSearchFocusTrigger += 1
     } else {

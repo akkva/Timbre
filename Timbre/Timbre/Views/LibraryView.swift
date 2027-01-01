@@ -11,6 +11,7 @@ struct LibraryView: View {
     case songs = "Songs"
     case albums = "Albums"
     case artists = "Artists"
+    case genres = "Genres"
     case playlists = "Playlists"
     var id: String { rawValue }
 
@@ -22,7 +23,8 @@ struct LibraryView: View {
       case .songs: 0
       case .albums: 1
       case .artists: 2
-      case .playlists: 3
+      case .genres: 3
+      case .playlists: 4
       }
     }
 
@@ -76,6 +78,8 @@ struct LibraryView: View {
         AlbumsView().transition(transition)
       case .artists:
         ArtistsView().transition(transition)
+      case .genres:
+        GenresView().transition(transition)
       case .playlists:
         PlaylistsView().transition(transition)
       }

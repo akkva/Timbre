@@ -25,12 +25,12 @@ private struct SongListSnapshot: Equatable {
   let trackIDs: [String]
 }
 
-private struct BatchDeleteRequest: Identifiable {
-  let id = UUID()
-  let tracks: [Track]
-}
-
 struct SongsView: View {
+  private struct BatchDeleteRequest: Identifiable {
+    let id = UUID()
+    let tracks: [Track]
+  }
+
   private static let rowInsets = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
   private static let fullBleedRowInsets = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
 

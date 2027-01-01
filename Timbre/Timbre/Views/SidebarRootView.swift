@@ -2,9 +2,62 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum SidebarItem: Hashable {
-  case songs, albums, artists, playlists, favourites
+  case recentlyAdded, songs, albums, artists, genres, playlists, favourites
   case playlist(UUID)
   case queues, stats, settings
+}
+
+enum LibrarySidebarItem: String, CaseIterable, Identifiable {
+  case recentlyAdded, songs, albums, artists, genres
+
+  var id: String { rawValue }
+
+  var sidebarItem: SidebarItem {
+    switch self {
+    case .recentlyAdded: .recentlyAdded
+    case .songs: .songs
+    case .albums: .albums
+    case .artists: .artists
+    case .genres: .genres
+    }
+  }
+
+  var titleKey: String {
+    switch self {
+    case .recentlyAdded: "Recently Added"
+    case .songs: "Songs"
+    case .albums: "Albums"
+    case .artists: "Artists"
+    case .genres: "Genres"
+    }
+  }
+
+  var systemImage: String {
+    switch self {
+    case .recentlyAdded: "clock"
+    case .songs: "music.note"
+    case .albums: "square.stack"
+    case .artists: "music.mic"
+    case .genres: "guitars"
+    }
+  }
+
+  static let defaultStorageValue: String = allCases.map(\.rawValue).joined(separator: ",")
+
+  static func decodeSet(from rawValue: String) -> Set<LibrarySidebarItem> {
+    let parsed = Set(
+      rawValue
+        .split(separator: ",")
+        .compactMap { LibrarySidebarItem(rawValue: String($0).trimmingCharacters(in: .whitespaces)) }
+    )
+    return parsed.isEmpty ? Set(allCases) : parsed
+  }
+
+  static func encodeSet(_ items: Set<LibrarySidebarItem>) -> String {
+    let ordered = allCases.filter { items.contains($0) }
+    let finalItems = ordered.isEmpty ? allCases : ordered
+    return finalItems.map(\.rawValue).joined(separator: ",")
+  }
 }
 
 private struct SidebarInspectorInlineNavTitleModifier: ViewModifier {
@@ -84,8 +137,20 @@ struct SidebarRootView: View {
   @State private var isDropTargeted = false
   @State private var detailBounds = DetailHorizontalBounds()
   @State private var detailStackResetID = UUID()
+  @State private var isEditingLibraryItems = false
+  @AppStorage("sidebarVisibleLibraryItems") private var visibleLibraryItemsRaw: String =
+    LibrarySidebarItem.defaultStorageValue
   @AppStorage("inspectorColumnWidth") private var savedInspectorColumnWidth: Double =
     Double(SidebarRootView.inspectorDefaultWidth)
+
+  private var visibleLibraryItems: Set<LibrarySidebarItem> {
+    LibrarySidebarItem.decodeSet(from: visibleLibraryItemsRaw)
+  }
+
+  private var orderedVisibleLibraryItems: [LibrarySidebarItem] {
+    let set = visibleLibraryItems
+    return LibrarySidebarItem.allCases.filter { set.contains($0) }
+  }
 
   private var clampedInspectorColumnWidth: CGFloat {
     let current = CGFloat(savedInspectorColumnWidth)
@@ -163,6 +228,7 @@ struct SidebarRootView: View {
           navigation.selectSidebar(.songs)
         }
       }
+      reconcileSelectionWithVisibleLibraryItems()
       if let sidePanel = navigation.sidePanel {
         lastSidePanel = sidePanel
       }
@@ -208,6 +274,37 @@ struct SidebarRootView: View {
         navigation.selectSidebar(.playlists)
       }
     }
+  }
+
+  private func toggleLibraryItemVisibility(_ item: LibrarySidebarItem) {
+    var current = visibleLibraryItems
+    if current.contains(item) {
+      guard current.count > 1 else { return }
+      current.remove(item)
+    } else {
+      current.insert(item)
+    }
+    visibleLibraryItemsRaw = LibrarySidebarItem.encodeSet(current)
+    reconcileSelectionWithVisibleLibraryItems(visibleSet: current)
+  }
+
+  private func reconcileSelectionWithVisibleLibraryItems(
+    visibleSet: Set<LibrarySidebarItem>? = nil
+  ) {
+    let allowed = visibleSet ?? visibleLibraryItems
+    let allowedSidebarItems = Set(allowed.map(\.sidebarItem))
+    let isLibrarySelection: Bool = {
+      switch activeSelection {
+      case .recentlyAdded, .songs, .albums, .artists, .genres: true
+      default: false
+      }
+    }()
+    guard isLibrarySelection, !allowedSidebarItems.contains(activeSelection) else { return }
+    let fallback =
+      (allowed.contains(.songs) ? LibrarySidebarItem.songs : LibrarySidebarItem.allCases.first { allowed.contains($0) })?.sidebarItem
+      ?? .songs
+    lastValidSelection = fallback
+    navigation.selectSidebar(fallback)
   }
 
   private func resetDetailNavigationStack() {
@@ -291,6 +388,9 @@ struct SidebarRootView: View {
           .navigationDestination(for: String.self) { artist in
             ArtistDetailView(artist: artist)
           }
+          .navigationDestination(for: GenreRoute.self) { route in
+            GenreDetailView(genre: route.name)
+          }
       }
       .id(detailStackResetID)
       .onGeometryChange(for: DetailHorizontalBounds.self) { proxy in
@@ -319,12 +419,14 @@ struct SidebarRootView: View {
           if !show { setSidePanel(nil) }
         })
     ) {
-      inspectorContent
-        .transaction { transaction in
-          if !isInspectorTransitionActive {
-            transaction.animation = nil
+      if isInspectorPresented {
+        inspectorContent
+          .transaction { transaction in
+            if !isInspectorTransitionActive {
+              transaction.animation = nil
+            }
           }
-        }
+      }
     }
   }
 
@@ -368,10 +470,34 @@ struct SidebarRootView: View {
         ) {
           handleSelection(.settings)
         }
-        sidebarSectionHeader(L10n.tr("Library"))
-        sidebarRow(.songs, L10n.tr("Songs"), "music.note")
-        sidebarRow(.albums, L10n.tr("Albums"), "square.stack")
-        sidebarRow(.artists, L10n.tr("Artists"), "music.mic")
+
+        LibrarySectionHeader(
+          title: L10n.tr("Library"),
+          isEditing: $isEditingLibraryItems
+        )
+        .padding(.horizontal, 10)
+        .padding(.top, 12)
+        .padding(.bottom, 2)
+
+        let itemsToRender = isEditingLibraryItems ? LibrarySidebarItem.allCases : orderedVisibleLibraryItems
+        ForEach(itemsToRender) { item in
+          let isChecked = visibleLibraryItems.contains(item)
+          let canUncheck = visibleLibraryItems.count > 1 || !isChecked
+          SidebarRowButton(
+            title: L10n.tr(item.titleKey),
+            icon: item.systemImage,
+            isSelected: !isEditingLibraryItems && activeSelection == item.sidebarItem,
+            isEditing: isEditingLibraryItems,
+            isChecked: isChecked,
+            canToggleCheck: canUncheck
+          ) {
+            if isEditingLibraryItems {
+              toggleLibraryItemVisibility(item)
+            } else {
+              handleSelection(item.sidebarItem)
+            }
+          }
+        }
 
         PlaylistSectionHeader(
           title: L10n.tr("Playlists"),
@@ -463,15 +589,6 @@ struct SidebarRootView: View {
     }
   }
 
-  private func sidebarSectionHeader(_ title: String) -> some View {
-    Text(title)
-      .font(.caption.weight(.semibold))
-      .foregroundStyle(.secondary)
-      .padding(.horizontal, 10)
-      .padding(.top, 12)
-      .padding(.bottom, 2)
-  }
-
   private func sidebarRow(
     _ item: SidebarItem, _ title: String, _ icon: String, badgeCount: Int? = nil
   ) -> some View {
@@ -488,9 +605,11 @@ struct SidebarRootView: View {
   @ViewBuilder
   private var detail: some View {
     switch activeSelection {
+    case .recentlyAdded: RecentlyAddedView()
     case .songs: SongsView()
     case .albums: AlbumsView()
     case .artists: ArtistsView()
+    case .genres: GenresView()
     case .playlists: PlaylistsView()
     case .favourites: PlaylistDetailView(ref: .favourites)
     case .playlist(let id): PlaylistDetailView(ref: .user(id))
@@ -508,8 +627,8 @@ struct SidebarRootView: View {
       setSidePanel(nil)
     }
     let activePanel = navigation.sidePanel ?? lastSidePanel
-    let isLyrics = activePanel == .lyrics
-    let isQueue = activePanel == .queue
+    let isLyrics = isInspectorPresented && activePanel == .lyrics
+    let isQueue = isInspectorPresented && activePanel == .queue
 
     ZStack {
       LyricsView(showsOptionsMenu: isLyrics, onDone: closePanel)
@@ -713,6 +832,46 @@ struct SidebarRootView: View {
   }
 }
 
+private struct LibrarySectionHeader: View {
+  let title: String
+  @Binding var isEditing: Bool
+
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @State private var isHovered = false
+
+  private var showAction: Bool { isEditing || isHovered }
+
+  var body: some View {
+    HStack(spacing: 6) {
+      Text(title)
+        .font(.caption.weight(.semibold))
+        .foregroundStyle(.secondary)
+      Spacer(minLength: 0)
+    }
+    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+    .overlay(alignment: .trailing) {
+      Button {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.14)) {
+          isEditing.toggle()
+        }
+      } label: {
+        Text(L10n.tr(isEditing ? "Done" : "Edit"))
+          .font(.caption.weight(.medium))
+          .foregroundStyle(.secondary)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 2)
+      }
+      .buttonStyle(SidebarFooterButtonStyle())
+      .opacity(showAction ? 1 : 0)
+      .allowsHitTesting(showAction)
+      .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: showAction)
+    }
+    .contentShape(Rectangle())
+    .onHover { isHovered = $0 }
+    .onDisappear { isHovered = false }
+  }
+}
+
 private struct PlaylistSectionHeader: View {
   let title: String
   let onAdd: () -> Void
@@ -754,6 +913,9 @@ private struct SidebarRowButton: View {
   let icon: String
   var badgeCount: Int? = nil
   let isSelected: Bool
+  var isEditing: Bool = false
+  var isChecked: Bool = true
+  var canToggleCheck: Bool = true
   let action: () -> Void
 
   @Environment(\.themeManager) private var themeManager
@@ -763,6 +925,13 @@ private struct SidebarRowButton: View {
   var body: some View {
     Button(action: action) {
       HStack(spacing: 10) {
+        if isEditing {
+          Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(isChecked ? themeManager.accentColor : Color.secondary)
+            .opacity(canToggleCheck ? 1 : 0.45)
+            .frame(width: 18, height: 20, alignment: .center)
+        }
         Image(systemName: icon)
           .font(.system(size: 16, weight: .regular))
           .foregroundStyle(isSelected ? themeManager.accentColor : Color.primary.opacity(0.82))
@@ -773,7 +942,7 @@ private struct SidebarRowButton: View {
           .foregroundStyle(.primary)
           .lineLimit(1)
         Spacer(minLength: 4)
-        if let badgeCount, badgeCount > 0 {
+        if !isEditing, let badgeCount, badgeCount > 0 {
           Text("\(badgeCount)")
             .font(.caption.monospacedDigit())
             .foregroundStyle(.secondary)

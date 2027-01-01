@@ -37,6 +37,16 @@ enum ArtistSplitter {
   private static let delimiter = "\u{1F}"
   private static let placeholderPrefix = "\u{1E}PROTECTED_"
   private static let placeholderSuffix = "\u{1E}"
+  private static let commaVariants: [String] = [
+    ",",       // ASCII comma (U+002C)
+    "，",      // Fullwidth comma (U+FF0C)
+    "、",      // Ideographic comma (U+3001)
+    "､",       // Halfwidth ideographic comma (U+FF61)
+    "‚",       // Single low-9 quotation mark (U+201A)
+    "„",       // Double low-9 quotation mark (U+201E)
+    "﹐",      // Small comma (U+FE50)
+    "﹑",      // Small ideographic comma (U+FE51)
+  ]
 
   static func split(_ rawArtist: String, settings: ArtistSplitSettings) -> [String] {
     let trimmed = rawArtist.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,21 +72,59 @@ enum ArtistSplitter {
       working = working.replacingOccurrences(of: sep, with: delimiter)
       matchedAny = true
     }
-    guard matchedAny else { return [trimmed] }
+
+    var rawParts = matchedAny ? working.components(separatedBy: delimiter) : [working]
+    let excludedLower = Set(settings.parsedExcludedArtists.map { $0.lowercased() })
+    var expandedParts: [String] = []
+    for part in rawParts {
+      let restoredPeek = restorePlaceholders(in: part, protectedMap: protectedMap)
+      if excludedLower.contains(restoredPeek.lowercased()) {
+        expandedParts.append(part)
+        continue
+      }
+      var segments = [part]
+      for sep in commaVariants {
+        segments = segments.flatMap { $0.components(separatedBy: sep) }
+      }
+      segments = segments.flatMap { chunk -> [String] in
+        var pieces: [String] = []
+        var current = ""
+        for scalar in chunk.unicodeScalars {
+          if scalar.value == 0x002C || scalar.value == 0xFF0C || scalar.value == 0x3001
+            || scalar.value == 0xFF61 || scalar.value == 0xFE50 || scalar.value == 0xFE51
+          {
+            pieces.append(current)
+            current = ""
+          } else {
+            current.unicodeScalars.append(scalar)
+          }
+        }
+        pieces.append(current)
+        return pieces
+      }
+      expandedParts.append(contentsOf: segments)
+    }
 
     var result: [String] = []
     var seen = Set<String>()
-    for part in working.components(separatedBy: delimiter) {
-      var restored = part.trimmingCharacters(in: .whitespacesAndNewlines)
-      for (token, originalName) in protectedMap where restored.contains(token) {
-        restored = restored.replacingOccurrences(of: token, with: originalName)
-      }
+    for part in expandedParts {
+      let restored = restorePlaceholders(in: part, protectedMap: protectedMap)
       let name = restored.trimmingCharacters(in: .whitespacesAndNewlines)
       if !name.isEmpty && seen.insert(name).inserted {
         result.append(name)
       }
     }
     return result.isEmpty ? [trimmed] : result
+  }
+
+  private static func restorePlaceholders(
+    in text: String, protectedMap: [String: String]
+  ) -> String {
+    var restored = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    for (token, originalName) in protectedMap where restored.contains(token) {
+      restored = restored.replacingOccurrences(of: token, with: originalName)
+    }
+    return restored
   }
 
   private static func replaceCaseInsensitive(

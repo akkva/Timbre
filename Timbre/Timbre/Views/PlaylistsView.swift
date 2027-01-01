@@ -120,24 +120,6 @@ private struct PlaylistInlineNavTitleModifier: ViewModifier {
   }
 }
 
-private struct EnlargedCapsuleButtonStyle: ButtonStyle {
-  var isProminent: Bool = false
-  var accentColor: Color = .accentColor
-  var prominentForeground: Color = .white
-
-  func makeBody(configuration: Configuration) -> some View {
-    configuration.label
-      .padding(.horizontal, 14)
-      .padding(.vertical, 6)
-      .background {
-        Capsule()
-          .fill(isProminent ? accentColor : Color.secondary.opacity(0.22))
-      }
-      .foregroundStyle(isProminent ? prominentForeground : Color.primary)
-      .opacity(configuration.isPressed ? 0.82 : 1.0)
-  }
-}
-
 @MainActor
 private enum PlaylistQueuePlaybackHelper {
   static func isActiveQueue(
