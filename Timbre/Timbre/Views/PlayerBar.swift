@@ -265,7 +265,12 @@ struct PlayerBar: View {
     .onChange(of: sidePanel) { _, newValue in
       if let newValue {
         lastSidePanel = newValue
+      } else {
+        didLongPressClosePanel = false
       }
+    }
+    .onDisappear {
+      didLongPressClosePanel = false
     }
     .shadow(color: .black.opacity(0.06), radius: 8, x: 0, y: 0)
     .frame(minWidth: 0, maxWidth: .infinity)

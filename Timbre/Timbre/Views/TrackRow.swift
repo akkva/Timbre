@@ -476,6 +476,7 @@ struct ReorderableTrackRow: View {
   var isSelected: Bool = false
   var onToggleSelect: (() -> Void)? = nil
   var isFullPlayerInspector: Bool = false
+  var isMiniPlayerInspector: Bool = false
   var isRowHovered: Bool = false
   var onDropTargetChanged: ((Bool) -> Void)? = nil
   var showsDragHandle: Bool = true
@@ -492,6 +493,7 @@ struct ReorderableTrackRow: View {
   }
 
   var body: some View {
+    let usesBorderlessInspectorStyle = isFullPlayerInspector || isMiniPlayerInspector
     HStack(spacing: 4) {
       let rowContent = HStack(spacing: 10) {
         if isSelecting {
@@ -520,8 +522,8 @@ struct ReorderableTrackRow: View {
           onAlbumTap: isSelecting ? nil : onAlbumTap,
           onArtworkTap: isSelecting ? nil : onArtworkTap,
           showsHoverPlayButton: !isSelecting && onArtworkTap != nil && isAvailable,
-          hidesDuration: isFullPlayerInspector,
-          inlineStatusInSubtitle: isFullPlayerInspector
+          hidesDuration: usesBorderlessInspectorStyle,
+          inlineStatusInSubtitle: usesBorderlessInspectorStyle
         )
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -561,7 +563,7 @@ struct ReorderableTrackRow: View {
       }
 
       if showsDragHandle && !isSelecting {
-        let isVisible = !isFullPlayerInspector || isRowHovered
+        let isVisible = !usesBorderlessInspectorStyle || isRowHovered
         Image(systemName: "line.3.horizontal")
           .font(.caption)
           .foregroundStyle(.tertiary)

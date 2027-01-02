@@ -33,7 +33,7 @@ struct CompactMiniWindowView: View {
   @State private var volumeDismissTask: Task<Void, Never>? = nil
   @State private var expandedPanel: SidePanel? = nil
   @State private var lastSidePanel: SidePanel = .queue
-  @State private var hasSwitchedPanelInCurrentSession = false
+  @State private var didLongPressClosePanel = false
   @State private var isPanelMenuHovered = false
   @State private var fallbackNewPlaylist = NewPlaylistPrompt()
   @State private var fallbackSongInfo = SongInfoPrompt()
@@ -285,7 +285,7 @@ struct CompactMiniWindowView: View {
     if reduceMotion {
       isArtworkExpanded = nextExpanded
       expandedPanel = nil
-      hasSwitchedPanelInCurrentSession = false
+      didLongPressClosePanel = false
       drawerHeight = 0
       windowHeight = nil
       windowAnchorController.animateWindowHeight(
@@ -308,7 +308,7 @@ struct CompactMiniWindowView: View {
       withAnimation(Self.drawerOpenSpring) {
         isArtworkExpanded = nextExpanded
         expandedPanel = nil
-        hasSwitchedPanelInCurrentSession = false
+        didLongPressClosePanel = false
         drawerHeight = 0
         windowHeight = nil
       }
@@ -329,12 +329,6 @@ struct CompactMiniWindowView: View {
     let currentPanel = expandedPanel
     let isClosing = (currentPanel == target)
     let nextPanel: SidePanel? = isClosing ? nil : target
-
-    if isClosing || nextPanel == nil {
-      hasSwitchedPanelInCurrentSession = false
-    } else if currentPanel != nil && currentPanel != target {
-      hasSwitchedPanelInCurrentSession = true
-    }
 
     if let nextPanel {
       lastSidePanel = nextPanel
@@ -597,6 +591,7 @@ struct CompactMiniWindowView: View {
       }
     }
     .onDisappear {
+      didLongPressClosePanel = false
       unfreezeTask?.cancel()
       artworkExpandTask?.cancel()
       volumeDismissTask?.cancel()
@@ -1219,21 +1214,18 @@ struct CompactMiniWindowView: View {
       if !isPanelOpen {
         return L10n.tr("Lyrics & Queue")
       }
-      if hasSwitchedPanelInCurrentSession {
-        return L10n.tr("Close Panel")
-      }
-      return nextPanel == .lyrics ? L10n.tr("Switch to Lyrics") : L10n.tr("Switch to Queue")
+      let nextTitle = activePanel == .lyrics ? L10n.tr("Queue") : L10n.tr("Lyrics")
+      return "\(L10n.tr("Switch to %@", nextTitle)) · \(L10n.tr("Long press to close"))"
     }()
 
     return Button {
-      if let current = expandedPanel {
-        if hasSwitchedPanelInCurrentSession {
-          togglePanel(current)
-        } else {
-          togglePanel(nextPanel)
-        }
+      if didLongPressClosePanel {
+        didLongPressClosePanel = false
+        return
+      }
+      if expandedPanel != nil {
+        togglePanel(nextPanel)
       } else {
-        hasSwitchedPanelInCurrentSession = false
         togglePanel(lastSidePanel)
       }
     } label: {
@@ -1251,6 +1243,19 @@ struct CompactMiniWindowView: View {
         reduceMotion: reduceMotion
       )
     )
+    .simultaneousGesture(
+      LongPressGesture(minimumDuration: 0.45)
+        .onEnded { _ in
+          guard let current = expandedPanel else { return }
+          didLongPressClosePanel = true
+          togglePanel(current)
+        }
+    )
+    .onChange(of: expandedPanel) { _, newValue in
+      if newValue == nil {
+        didLongPressClosePanel = false
+      }
+    }
     .onHover { isPanelMenuHovered = $0 }
     .help(helpText)
     .accessibilityLabel(L10n.tr("Lyrics & Queue"))
@@ -1267,6 +1272,7 @@ struct CompactMiniWindowView: View {
       case .queue:
         QueuesView(
           embeddedInInspector: true,
+          isMiniPlayerInspector: true,
           usesNeutralAccent: true,
           showsToolbarActions: false,
           allowsSubtitleNavigation: false,

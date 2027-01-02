@@ -123,6 +123,7 @@ private struct HorizontalWheelScrollModifier: NSViewRepresentable {
 struct QueuesView: View {
   var embeddedInInspector: Bool = true
   var isFullPlayerInspector: Bool = false
+  var isMiniPlayerInspector: Bool = false
   var usesNeutralAccent: Bool = false
   var autoScrollToPlayingTrack: Bool = true
   var showsToolbarActions: Bool = true
@@ -142,6 +143,7 @@ struct QueuesView: View {
         queues: queues,
         embeddedInInspector: embeddedInInspector,
         isFullPlayerInspector: isFullPlayerInspector,
+        isMiniPlayerInspector: isMiniPlayerInspector,
         usesNeutralAccent: usesNeutralAccent,
         autoScrollToPlayingTrack: autoScrollToPlayingTrack,
         showsToolbarActions: showsToolbarActions,
@@ -166,6 +168,7 @@ private struct QueuesContentView: View {
   let queues: QueueStore
   var embeddedInInspector: Bool = true
   var isFullPlayerInspector: Bool = false
+  var isMiniPlayerInspector: Bool = false
   var usesNeutralAccent: Bool = false
   var autoScrollToPlayingTrack: Bool = true
   var showsToolbarActions: Bool = true
@@ -193,31 +196,34 @@ private struct QueuesContentView: View {
   var body: some View {
     let canDeleteQueues = !queues.queues.isEmpty
     let viewed = queues.viewed
+    let usesBorderlessInspectorStyle = isFullPlayerInspector || isMiniPlayerInspector
 
     VStack(spacing: 0) {
       pinnedQueueHeader(canDeleteQueues: canDeleteQueues, viewed: viewed)
-      if !isFullPlayerInspector {
+      if !usesBorderlessInspectorStyle {
         AppDivider(preset: .section())
       }
       queueTrackList(viewed: viewed)
         .mask {
-          if isFullPlayerInspector {
+          if usesBorderlessInspectorStyle {
             VStack(spacing: 0) {
               LinearGradient(
                 colors: [.clear, .black],
                 startPoint: .top,
                 endPoint: .bottom
               )
-              .frame(height: 24)
+              .frame(height: isMiniPlayerInspector ? 16 : 24)
 
               Color.black
 
-              LinearGradient(
-                colors: [.black, .clear],
-                startPoint: .top,
-                endPoint: .bottom
-              )
-              .frame(height: 60)
+              if isFullPlayerInspector {
+                LinearGradient(
+                  colors: [.black, .clear],
+                  startPoint: .top,
+                  endPoint: .bottom
+                )
+                .frame(height: 60)
+              }
             }
           } else {
             Color.black
@@ -294,7 +300,7 @@ private struct QueuesContentView: View {
   }
 
   private var chipAccentColor: Color? {
-    (isFullPlayerInspector || usesNeutralAccent) ? nil : themeManager.accentColor
+    (isFullPlayerInspector || isMiniPlayerInspector || usesNeutralAccent) ? nil : themeManager.accentColor
   }
 
   private var containerBackground: Color {
@@ -437,6 +443,7 @@ private struct QueuesContentView: View {
                   isPlayingTrack: isRowActive ? isAudioPlaying : false,
                   isAvailable: available,
                   isFullPlayerInspector: isFullPlayerInspector,
+                  isMiniPlayerInspector: isMiniPlayerInspector,
                   useNeutralTint: useNeutralTint,
                   neutralActiveColor: rowNeutralActiveColor,
                   chipAccentColor: chipAccentColor,
@@ -487,7 +494,7 @@ private struct QueuesContentView: View {
               }
             }
             .animation(.snappy(duration: 0.22), value: displayedIDs)
-            .padding(.top, 4)
+            .padding(.top, isMiniPlayerInspector ? 6 : 4)
             .padding(.bottom, isFullPlayerInspector ? 60 : 4)
           }
           .scrollContentBackground(.hidden)
@@ -791,6 +798,7 @@ private struct QueueTrackRowContainer: View {
   let isPlayingTrack: Bool
   let isAvailable: Bool
   var isFullPlayerInspector: Bool = false
+  var isMiniPlayerInspector: Bool = false
   let useNeutralTint: Bool
   let neutralActiveColor: Color?
   let chipAccentColor: Color?
@@ -827,7 +835,7 @@ private struct QueueTrackRowContainer: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .background {
         if highlightColor != .clear {
-          if isFullPlayerInspector {
+          if isFullPlayerInspector || isMiniPlayerInspector {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
               .fill(highlightColor)
           } else {
@@ -836,7 +844,7 @@ private struct QueueTrackRowContainer: View {
         }
       }
       .overlay(alignment: .bottom) {
-        if showsBottomDivider && !isFullPlayerInspector {
+        if showsBottomDivider && !isFullPlayerInspector && !isMiniPlayerInspector {
           AppDivider(preset: .row(leadingIndent: 72))
             .allowsHitTesting(false)
         }
@@ -886,6 +894,7 @@ private struct QueueTrackRowContainer: View {
         onRemove: nil,
         removeHelp: L10n.tr("Remove from Queue"),
         isFullPlayerInspector: isFullPlayerInspector,
+        isMiniPlayerInspector: isMiniPlayerInspector,
         isRowHovered: isHovered,
         onDropTargetChanged: { targeted in
           withAnimation(.easeOut(duration: 0.12)) {
