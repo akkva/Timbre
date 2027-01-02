@@ -443,6 +443,18 @@ private struct QueuesContentView: View {
                     let actualIndex = viewed.trackIDs.firstIndex(of: id) ?? index
                     player.playTrack(inQueue: queueID, at: actualIndex)
                   },
+                  onArtworkTap: {
+                    let actualIndex = viewed.trackIDs.firstIndex(of: id) ?? index
+                    if isRowActive {
+                      player.togglePlayPause()
+                    } else {
+                      isManualScrolling = false
+                      isReturnButtonVisible = false
+                      scrollButtonShowTask?.cancel()
+                      scrollButtonHideTask?.cancel()
+                      player.playTrack(inQueue: queueID, at: actualIndex)
+                    }
+                  },
                   onDragStart: { draggedID in
                     activeDragTrackID = draggedID
                     if previewTrackIDs == nil {
@@ -784,6 +796,7 @@ private struct QueueTrackRowContainer: View {
   var contextMenuOptions: QueueRowContextMenuOptions = .all
   let rowInsets: EdgeInsets
   let onTap: () -> Void
+  var onArtworkTap: (() -> Void)? = nil
   let onDragStart: (String) -> Void
   let onHoverMove: (Int) -> Void
   let onMove: (Int, Int) -> Void
@@ -857,6 +870,7 @@ private struct QueueTrackRowContainer: View {
         useNeutralTint: useNeutralTint,
         neutralActiveColor: neutralActiveColor,
         onTap: onTap,
+        onArtworkTap: onArtworkTap ?? onTap,
         onMove: onMove,
         onHoverMove: onHoverMove,
         onDragStart: onDragStart,

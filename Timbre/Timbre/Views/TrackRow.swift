@@ -468,6 +468,7 @@ struct ReorderableTrackRow: View {
   var useNeutralTint: Bool = false
   var neutralActiveColor: Color? = nil
   let onTap: () -> Void
+  var onArtworkTap: (() -> Void)? = nil
   let onMove: (Int, Int) -> Void
   var onHoverMove: ((Int) -> Void)? = nil
   var onDragStart: ((String) -> Void)? = nil
@@ -494,45 +495,54 @@ struct ReorderableTrackRow: View {
 
   var body: some View {
     HStack(spacing: 4) {
-      Button {
+      let rowContent = HStack(spacing: 10) {
         if isSelecting {
-          onToggleSelect?()
-        } else {
-          onTap()
+          Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+            .font(.title3)
+            .foregroundStyle(isSelected ? themeManager.accentColor : Color.secondary)
         }
-      } label: {
-        HStack(spacing: 10) {
-          if isSelecting {
-            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-              .font(.title3)
-              .foregroundStyle(isSelected ? themeManager.accentColor : Color.secondary)
-          }
-          if let trackNumber {
-            Text("\(trackNumber)")
-              .font(.subheadline.monospacedDigit())
-              .foregroundStyle(isActive ? activeTint : .secondary)
-              .lineLimit(1)
-              .fixedSize(horizontal: true, vertical: false)
-              .frame(minWidth: 26, alignment: .trailing)
-              .layoutPriority(1)
-          }
-          TrackRow(
-            track: track,
-            subtitle: subtitle,
-            isHighlighted: isActive,
-            isPlayingTrack: isPlayingTrack,
-            isAvailable: isAvailable,
-            useNeutralTint: useNeutralTint,
-            neutralActiveColor: neutralActiveColor,
-            hidesDuration: isFullPlayerInspector,
-            inlineStatusInSubtitle: isFullPlayerInspector
-          )
+        if let trackNumber {
+          Text("\(trackNumber)")
+            .font(.subheadline.monospacedDigit())
+            .foregroundStyle(isActive ? activeTint : .secondary)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 26, alignment: .trailing)
+            .layoutPriority(1)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
+        TrackRow(
+          track: track,
+          subtitle: subtitle,
+          isHighlighted: isActive,
+          isPlayingTrack: isPlayingTrack,
+          isAvailable: isAvailable,
+          useNeutralTint: useNeutralTint,
+          neutralActiveColor: neutralActiveColor,
+          onArtworkTap: isSelecting ? nil : onArtworkTap,
+          showsHoverPlayButton: !isSelecting && onArtworkTap != nil && isAvailable,
+          hidesDuration: isFullPlayerInspector,
+          inlineStatusInSubtitle: isFullPlayerInspector
+        )
       }
-      .buttonStyle(.borderless)
-      .disabled(!isSelecting && !isAvailable)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+
+      if isSelecting {
+        Button {
+          onToggleSelect?()
+        } label: {
+          rowContent
+        }
+        .buttonStyle(.borderless)
+      } else if onArtworkTap != nil {
+        rowContent
+      } else {
+        Button(action: onTap) {
+          rowContent
+        }
+        .buttonStyle(.borderless)
+        .disabled(!isAvailable)
+      }
 
       if let onRemove, !isSelecting {
         let helpLabel = removeHelp ?? L10n.tr("Remove")
