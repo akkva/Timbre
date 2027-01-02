@@ -1152,6 +1152,152 @@ private struct GenreHoverLinkButton: View {
   }
 }
 
+private struct GenreTrackRowView: View {
+  let track: Track
+  let subtitle: String
+  let isAlbumLink: Bool
+  let rowInsets: EdgeInsets
+  let isFavourite: Bool
+  let isAvailable: Bool
+  let isCurrentTrack: Bool
+  let isPlayingCurrentTrack: Bool
+  let cursorSyncToken: Int
+  let accentColor: Color
+  let showDivider: Bool
+  let onToggleFavourite: () -> Void
+  let onAlbumTap: () -> Void
+  let onArtworkTap: () -> Void
+
+  @State private var isHovered = false
+  @State private var isArtworkHovered = false
+
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack(spacing: 12) {
+        artworkButton
+        VStack(alignment: .leading, spacing: 2) {
+          Text(track.title)
+            .font(.body.weight(.medium))
+            .lineLimit(1)
+            .foregroundStyle(isCurrentTrack ? accentColor : .primary)
+          if isAlbumLink {
+            GenreHoverLinkButton(
+              label: subtitle,
+              font: .subheadline,
+              baseColor: Color(nsColor: .secondaryLabelColor),
+              hoverColor: .primary,
+              lineLimit: 1,
+              syncToken: cursorSyncToken,
+              action: onAlbumTap
+            )
+            .buttonStyle(.borderless)
+            .help(subtitle)
+          } else {
+            Text(subtitle)
+              .font(.subheadline)
+              .foregroundStyle(.secondary)
+              .lineLimit(1)
+          }
+        }
+        Spacer(minLength: 8)
+        if isFavourite || isHovered {
+          favouriteButton
+        }
+        Text(formatTime(track.duration))
+          .font(.subheadline.monospacedDigit())
+          .foregroundStyle(isCurrentTrack ? accentColor : .secondary)
+          .lineLimit(1)
+          .fixedSize(horizontal: true, vertical: false)
+      }
+      .padding(rowInsets)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+      .opacity(isAvailable ? 1 : 0.4)
+      .background {
+        if isHovered {
+          Color.primary.opacity(0.045)
+            .padding(.horizontal, -24)
+        }
+      }
+      .onHover { hovering in
+        withAnimation(.easeOut(duration: 0.12)) {
+          isHovered = hovering
+        }
+      }
+      .onDisappear {
+        isHovered = false
+      }
+      .contextMenu {
+        TrackMenuItems(ids: [track.id], favouriteID: track.id)
+      }
+
+      if showDivider {
+        AppDivider(leadingIndent: 72, opacity: 0.12)
+          .allowsHitTesting(false)
+      }
+    }
+  }
+
+  private var artworkButton: some View {
+    let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+    let content = ArtworkView(artworkKey: track.artworkKey, size: 44, cornerRadius: 6)
+      .frame(width: 44, height: 44)
+      .overlay {
+        if isAvailable && isArtworkHovered {
+          ZStack {
+            Color.black.opacity(0.45)
+            Image(systemName: isPlayingCurrentTrack ? "pause.fill" : "play.fill")
+              .font(.system(size: 15, weight: .semibold))
+              .foregroundStyle(.white)
+          }
+          .clipShape(shape)
+        }
+      }
+      .contentShape(shape)
+
+    return Group {
+      if isAvailable {
+        Button(action: onArtworkTap) {
+          content
+        }
+        .buttonStyle(.plain)
+        .help(isPlayingCurrentTrack ? L10n.tr("Pause") : L10n.tr("Play"))
+        .accessibilityLabel(isPlayingCurrentTrack ? L10n.tr("Pause") : L10n.tr("Play"))
+      } else {
+        content
+      }
+    }
+    .frame(width: 44, height: 44)
+    .onHover { hovering in
+      guard isAvailable else {
+        isArtworkHovered = false
+        return
+      }
+      withAnimation(.easeOut(duration: 0.12)) {
+        isArtworkHovered = hovering
+      }
+    }
+    .onDisappear {
+      isArtworkHovered = false
+    }
+  }
+
+  private var favouriteButton: some View {
+    Button(action: onToggleFavourite) {
+      Image(systemName: isFavourite ? "heart.fill" : "heart")
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(isFavourite ? accentColor : .secondary)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help(isFavourite ? L10n.tr("Remove from Favourites") : L10n.tr("Add to Favourites"))
+    .accessibilityLabel(
+      isFavourite ? L10n.tr("Remove from Favourites") : L10n.tr("Add to Favourites")
+    )
+  }
+}
+
 struct GenreDetailView: View {
   private static let rowInsets = EdgeInsets(top: 6, leading: 16, bottom: 6, trailing: 16)
   private static let fullBleedRowInsets = EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0)
@@ -1521,63 +1667,40 @@ struct GenreDetailView: View {
         }
       } else {
         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-          VStack(spacing: 0) {
-            let albumTitle = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
-            let artistName = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-            let fallbackArtist = artistName.isEmpty ? L10n.tr("Unknown Artist") : artistName
-            let subtitleText = albumTitle.isEmpty ? fallbackArtist : L10n.displayAlbum(albumTitle)
-            HStack(spacing: 12) {
-              Button {
+          let albumTitle = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+          let artistName = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+          let fallbackArtist = artistName.isEmpty ? L10n.tr("Unknown Artist") : artistName
+          let subtitleText = albumTitle.isEmpty ? fallbackArtist : L10n.displayAlbum(albumTitle)
+          let isFavourite = library.isFavourite(track.id)
+          let isCurrentTrack = player.currentTrack?.id == track.id
+          let isPlayingCurrentTrack = isCurrentTrack && player.isPlaying
+
+          GenreTrackRowView(
+            track: track,
+            subtitle: subtitleText,
+            isAlbumLink: !albumTitle.isEmpty,
+            rowInsets: Self.rowInsets,
+            isFavourite: isFavourite,
+            isAvailable: library.isAvailable(track),
+            isCurrentTrack: isCurrentTrack,
+            isPlayingCurrentTrack: isPlayingCurrentTrack,
+            cursorSyncToken: cursorSyncToken,
+            accentColor: themeManager.accentColor,
+            showDivider: index < tracks.count - 1,
+            onToggleFavourite: {
+              library.toggleFavourite(track.id)
+            },
+            onAlbumTap: {
+              openAlbum(titled: albumTitle, fallbackArtist: fallbackArtist, in: albums)
+            },
+            onArtworkTap: {
+              if isCurrentTrack {
+                player.togglePlayPause()
+              } else {
                 player.playInNamedQueue(trackIDs, name: queueName, startAt: index)
-              } label: {
-                HStack(spacing: 12) {
-                  ArtworkView(artworkKey: track.artworkKey, size: 44, cornerRadius: 6)
-                  VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
-                      .font(.body.weight(.medium))
-                      .lineLimit(1)
-                      .foregroundStyle(.primary)
-                    if !albumTitle.isEmpty {
-                      GenreHoverLinkButton(
-                        label: subtitleText,
-                        font: .subheadline,
-                        baseColor: Color(nsColor: .secondaryLabelColor),
-                        hoverColor: .primary,
-                        lineLimit: 1,
-                        syncToken: cursorSyncToken,
-                        action: {
-                          openAlbum(titled: albumTitle, fallbackArtist: fallbackArtist, in: albums)
-                        }
-                      )
-                      .buttonStyle(.borderless)
-                      .help(subtitleText)
-                    } else {
-                      Text(fallbackArtist)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    }
-                  }
-                  Spacer(minLength: 8)
-                }
-                .contentShape(Rectangle())
               }
-              .buttonStyle(.plain)
-
-              Text(formatTime(track.duration))
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
             }
-            .padding(Self.rowInsets)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contextMenu {
-              TrackMenuItems(ids: [track.id])
-            }
-
-            if index < tracks.count - 1 {
-              AppDivider(preset: .row(leadingIndent: 72))
-            }
-          }
+          )
           .listRowSeparator(.hidden)
           .listRowInsets(Self.fullBleedRowInsets)
           .listRowBackground(Color.clear)
