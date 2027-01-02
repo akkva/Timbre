@@ -713,26 +713,123 @@ private struct PlaylistDetailSheetsModifier: ViewModifier {
   }
 }
 
-private struct PlaylistRowHoverModifier: ViewModifier {
-  @State private var isHovered = false
+private struct PlaylistDetailTrackRowView: View {
+  let track: Track
+  let index: Int
+  let scopeID: String
+  let artistSubtitle: String
+  var albumSubtitle: String? = nil
+  let rowInsets: EdgeInsets
+  let isAvailable: Bool
+  let isSelecting: Bool
+  let isSelected: Bool
+  let cursorSyncToken: Int
+  let accentColor: Color
+  let showDivider: Bool
+  let dividerIndent: CGFloat
+  let removeHelp: String
+  let onArtworkTap: () -> Void
+  let onArtistTap: () -> Void
+  let onAlbumTap: (() -> Void)?
+  let onToggleSelect: () -> Void
+  let onMove: (Int, Int) -> Void
+  let onRemove: () -> Void
 
-  func body(content: Content) -> some View {
-    content
+  @State private var isHovered = false
+  @State private var isDropTargeted = false
+
+  private var dragPayload: String {
+    "\(scopeID):\(index)"
+  }
+
+  var body: some View {
+    Group {
+      if isSelecting {
+        Button(action: onToggleSelect) {
+          rowBody
+        }
+        .buttonStyle(.plain)
+      } else {
+        rowBody
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .dropDestination(for: String.self) { items, _ in
+      guard let first = items.first,
+        let sourceIndex = ReorderableTrackRow.parseSourceIndex(first, scopeID: scopeID),
+        sourceIndex != index
+      else {
+        return false
+      }
+      let destinationIndex = sourceIndex < index ? index + 1 : index
+      withAnimation(.snappy(duration: 0.22)) {
+        onMove(sourceIndex, destinationIndex)
+      }
+      return true
+    } isTargeted: { targeted in
+      isDropTargeted = targeted
+    }
+  }
+
+  private var rowBody: some View {
+    HStack(spacing: 8) {
+      HStack(spacing: 10) {
+        if isSelecting {
+          Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+            .font(.title3)
+            .foregroundStyle(isSelected ? accentColor : Color.secondary)
+        }
+        TrackRow(
+          track: track,
+          subtitle: artistSubtitle,
+          subtitleAlbumLabel: albumSubtitle,
+          isAvailable: isAvailable,
+          onArtistTap: isSelecting ? nil : onArtistTap,
+          onAlbumTap: isSelecting ? nil : onAlbumTap,
+          onArtworkTap: isSelecting ? nil : onArtworkTap,
+          isRowHovered: isHovered,
+          showsHoverPlayButton: !isSelecting && isAvailable,
+          cursorSyncToken: cursorSyncToken
+        )
+      }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background {
-        if isHovered {
-          Color.primary.opacity(0.045)
-            .padding(.horizontal, -24)
+      .contentShape(Rectangle())
+
+      if !isSelecting {
+        Button(action: onRemove) {
+          Image(systemName: "minus.circle")
+            .font(.subheadline)
+            .foregroundStyle(Color.secondary)
+            .frame(width: 24, height: 24)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.borderless)
+        .help(removeHelp)
+        .accessibilityLabel(removeHelp)
       }
-      .onHover { hovering in
-        withAnimation(.easeOut(duration: 0.12)) {
-          isHovered = hovering
-        }
+    }
+    .padding(rowInsets)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background {
+      if isHovered {
+        Color.primary.opacity(0.045)
+          .padding(.horizontal, -24)
       }
-      .onDisappear {
-        isHovered = false
+    }
+    .overlay(alignment: .bottom) {
+      if showDivider {
+        AppDivider(preset: .row(leadingIndent: dividerIndent))
+          .allowsHitTesting(false)
       }
+    }
+    .onHover { hovering in
+      withAnimation(.easeOut(duration: 0.12)) {
+        isHovered = hovering
+      }
+    }
+    .onDisappear {
+      isHovered = false
+    }
   }
 }
 
@@ -744,6 +841,7 @@ struct PlaylistDetailView: View {
   @Environment(LibraryStore.self) private var library
   @Environment(PlayerController.self) private var player
   @Environment(PlayHistoryStore.self) private var history
+  @Environment(\.appNavigation) private var navigation
   @Environment(\.dismiss) private var dismiss
   @Environment(\.languageManager) private var languageManager
   @Environment(\.themeManager) private var themeManager
@@ -761,6 +859,7 @@ struct PlaylistDetailView: View {
   @State private var topSafeAreaInset: CGFloat = 0
   @State private var scrollOffset: CGFloat = 0
   @State private var sortDescending: Bool = false
+  @State private var cursorSyncToken = 0
 
   private var isFavourites: Bool {
     if case .favourites = ref { return true }
@@ -795,6 +894,20 @@ struct PlaylistDetailView: View {
 
   private var usesWideHero: Bool {
     AppLayout.usesWideDetailHero(forWidth: availableWidth)
+  }
+
+  private func resolvedAlbum(for track: Track) -> LibraryStore.Album? {
+    if let exact = library.albums.first(where: {
+      $0.title == track.album && ($0.artist == track.albumArtist || $0.artist == track.artist)
+    }) {
+      return exact
+    }
+    if let containing = library.albums.first(where: {
+      $0.title == track.album && $0.trackIDs.contains(track.id)
+    }) {
+      return containing
+    }
+    return library.albums.first(where: { $0.title == track.album })
   }
 
   var body: some View {
@@ -922,6 +1035,9 @@ struct PlaylistDetailView: View {
     .hiddenScrollBackgroundIfThemed(themeManager)
     .scrollContentBackground(.hidden)
     .modifier(DetailScrollOffsetModifier(scrollOffset: $scrollOffset))
+    .onChange(of: scrollOffset) { _, _ in
+      cursorSyncToken += 1
+    }
     .onGeometryChange(for: CGFloat.self) {
       $0.size.width
     } action: {
@@ -1045,36 +1161,50 @@ struct PlaylistDetailView: View {
     trackIDs: [String],
     rowDividerIndent: CGFloat
   ) -> some View {
-    let rowSubtitle = "\(L10n.displayArtist(track.artist)) — \(L10n.displayAlbum(track.album))"
-    ReorderableTrackRow(
+    let artistText = L10n.displayArtist(track.artist)
+    let trimmedAlbum = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+    let albumText: String? = trimmedAlbum.isEmpty ? nil : L10n.displayAlbum(trimmedAlbum)
+    let matchedAlbum = resolvedAlbum(for: track)
+    let isCurrentTrack = player.currentTrack?.id == track.id
+
+    PlaylistDetailTrackRowView(
       track: track,
       index: index,
       scopeID: "playlist-\(playlistID.uuidString)",
-      subtitle: rowSubtitle,
+      artistSubtitle: artistText,
+      albumSubtitle: albumText,
+      rowInsets: Self.rowInsets,
       isAvailable: library.isAvailable(track),
-      onTap: { player.playInNamedQueue(trackIDs, name: title, startAt: index) },
+      isSelecting: isSelecting,
+      isSelected: selectedTrackIDs.contains(track.id),
+      cursorSyncToken: cursorSyncToken,
+      accentColor: themeManager.accentColor,
+      showDivider: index < totalCount - 1,
+      dividerIndent: rowDividerIndent,
+      removeHelp: L10n.tr("Remove from Playlist"),
+      onArtworkTap: {
+        if isCurrentTrack {
+          player.togglePlayPause()
+        } else {
+          player.playInNamedQueue(trackIDs, name: title, startAt: index)
+        }
+      },
+      onArtistTap: {
+        navigation.navigateToArtist(track.artist)
+      },
+      onAlbumTap: matchedAlbum.map { album in
+        { navigation.navigateToAlbum(album) }
+      },
+      onToggleSelect: {
+        toggleTrackSelection(track.id)
+      },
       onMove: { from, to in
         library.movePlaylistTracks(playlistID, from: IndexSet(integer: from), to: to)
       },
       onRemove: {
         removePlaylistOffsets(IndexSet(integer: index), playlistID: playlistID)
-      },
-      removeHelp: L10n.tr("Remove from Playlist"),
-      isSelecting: isSelecting,
-      isSelected: selectedTrackIDs.contains(track.id),
-      onToggleSelect: {
-        toggleTrackSelection(track.id)
-      },
-      showsDragHandle: false
-    )
-    .padding(Self.rowInsets)
-    .modifier(PlaylistRowHoverModifier())
-    .overlay(alignment: .bottom) {
-      if index < totalCount - 1 {
-        AppDivider(preset: .row(leadingIndent: rowDividerIndent))
-          .allowsHitTesting(false)
       }
-    }
+    )
     .listRowSeparator(.hidden)
     .listRowInsets(Self.fullBleedRowInsets)
     .listRowBackground(Color.clear)
@@ -1097,36 +1227,50 @@ struct PlaylistDetailView: View {
     trackIDs: [String],
     rowDividerIndent: CGFloat
   ) -> some View {
-    let rowSubtitle = "\(L10n.displayArtist(track.artist)) — \(L10n.displayAlbum(track.album))"
-    ReorderableTrackRow(
+    let artistText = L10n.displayArtist(track.artist)
+    let trimmedAlbum = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+    let albumText: String? = trimmedAlbum.isEmpty ? nil : L10n.displayAlbum(trimmedAlbum)
+    let matchedAlbum = resolvedAlbum(for: track)
+    let isCurrentTrack = player.currentTrack?.id == track.id
+
+    PlaylistDetailTrackRowView(
       track: track,
       index: index,
       scopeID: "favourites",
-      subtitle: rowSubtitle,
+      artistSubtitle: artistText,
+      albumSubtitle: albumText,
+      rowInsets: Self.rowInsets,
       isAvailable: library.isAvailable(track),
-      onTap: { player.playInNamedQueue(trackIDs, name: title, startAt: index) },
+      isSelecting: isSelecting,
+      isSelected: selectedTrackIDs.contains(track.id),
+      cursorSyncToken: cursorSyncToken,
+      accentColor: themeManager.accentColor,
+      showDivider: index < totalCount - 1,
+      dividerIndent: rowDividerIndent,
+      removeHelp: L10n.tr("Remove from Favourites"),
+      onArtworkTap: {
+        if isCurrentTrack {
+          player.togglePlayPause()
+        } else {
+          player.playInNamedQueue(trackIDs, name: title, startAt: index)
+        }
+      },
+      onArtistTap: {
+        navigation.navigateToArtist(track.artist)
+      },
+      onAlbumTap: matchedAlbum.map { album in
+        { navigation.navigateToAlbum(album) }
+      },
+      onToggleSelect: {
+        toggleTrackSelection(track.id)
+      },
       onMove: { from, to in
         library.moveFavourites(currentTrackIDs: trackIDs, from: IndexSet(integer: from), to: to)
       },
       onRemove: {
         removeFavouriteTrack(track.id)
-      },
-      removeHelp: L10n.tr("Remove from Favourites"),
-      isSelecting: isSelecting,
-      isSelected: selectedTrackIDs.contains(track.id),
-      onToggleSelect: {
-        toggleTrackSelection(track.id)
-      },
-      showsDragHandle: false
-    )
-    .padding(Self.rowInsets)
-    .modifier(PlaylistRowHoverModifier())
-    .overlay(alignment: .bottom) {
-      if index < totalCount - 1 {
-        AppDivider(preset: .row(leadingIndent: rowDividerIndent))
-          .allowsHitTesting(false)
       }
-    }
+    )
     .listRowSeparator(.hidden)
     .listRowInsets(Self.fullBleedRowInsets)
     .listRowBackground(Color.clear)

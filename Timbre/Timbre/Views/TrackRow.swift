@@ -68,6 +68,7 @@ struct TrackRow: View {
   let track: Track
   var subtitle: String?
   var subtitlePrefix: String? = nil
+  var subtitleAlbumLabel: String? = nil
   var isHighlighted: Bool? = nil
   var isPlayingTrack: Bool? = nil
   var isAvailable: Bool? = nil
@@ -124,7 +125,7 @@ struct TrackRow: View {
           .lineLimit(1)
           .truncationMode(.tail)
         if showsSubtitle {
-          let subtitleLabel = subtitle ?? L10n.displayArtist(track.artist)
+          let artistLabel = subtitle ?? L10n.displayArtist(track.artist)
           HStack(spacing: 4) {
             if let subtitlePrefix, !subtitlePrefix.isEmpty {
               Text(subtitlePrefix)
@@ -136,9 +137,10 @@ struct TrackRow: View {
                 .font(.subheadline)
                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
             }
+
             if let onArtistTap {
               HoverLinkButton(
-                label: subtitleLabel,
+                label: artistLabel,
                 font: .subheadline,
                 baseColor: Color(nsColor: .secondaryLabelColor),
                 hoverColor: .primary,
@@ -147,11 +149,40 @@ struct TrackRow: View {
                 action: onArtistTap
               )
             } else {
-              Text(subtitleLabel)
+              Text(artistLabel)
                 .font(.subheadline)
                 .foregroundStyle(Color(nsColor: .secondaryLabelColor))
                 .lineLimit(1)
             }
+
+            if let subtitleAlbumLabel, !subtitleAlbumLabel.isEmpty {
+              Text("—")
+                .font(.subheadline)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .fixedSize(horizontal: true, vertical: false)
+
+              if let onAlbumTap {
+                HoverLinkButton(
+                  label: subtitleAlbumLabel,
+                  font: .subheadline,
+                  baseColor: Color(nsColor: .secondaryLabelColor),
+                  hoverColor: .primary,
+                  lineLimit: 1,
+                  truncationMode: .tail,
+                  syncToken: cursorSyncToken,
+                  action: onAlbumTap
+                )
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
+              } else {
+                Text(subtitleAlbumLabel)
+                  .font(.subheadline)
+                  .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                  .lineLimit(1)
+                  .truncationMode(.tail)
+              }
+            }
+
             if inlineStatusInSubtitle && isCurrent {
               let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
                 .font(.caption.weight(.semibold))
