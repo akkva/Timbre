@@ -160,7 +160,9 @@ final class LibraryStore {
     guard let data = UserDefaults.standard.data(forKey: splitSettingsKey),
       let decoded = try? JSONDecoder().decode(ArtistSplitSettings.self, from: data)
     else {
-      artistSplitSettings = .default
+      var settings = ArtistSplitSettings.default
+      settings.isEnabled = false
+      artistSplitSettings = settings
       return
     }
     artistSplitSettings = decoded
@@ -207,7 +209,9 @@ final class LibraryStore {
     guard let data = UserDefaults.standard.data(forKey: genreSplitSettingsKey),
       let decoded = try? JSONDecoder().decode(GenreSplitSettings.self, from: data)
     else {
-      genreSplitSettings = .default
+      var settings = GenreSplitSettings.default
+      settings.isEnabled = false
+      genreSplitSettings = settings
       return
     }
     genreSplitSettings = decoded
