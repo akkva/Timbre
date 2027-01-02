@@ -94,7 +94,6 @@ final class LibraryStore {
 
   @ObservationIgnored private var embeddedLyricsCache: [String: EmbeddedLyricsCacheEntry] = [:]
 
-
   static var appFolderName: String {
     "Music Folder"
   }

@@ -1010,163 +1010,164 @@ private struct PlayerPage: View {
           .accessibilityLabel(L10n.tr("Artwork"))
           .zIndex(0)
 
-        VStack(spacing: 8) {
-          HStack(alignment: .center, spacing: 8) {
-            let subtitle = "\(L10n.displayArtist(track.artist)) — \(L10n.displayAlbum(track.album))"
-            let fadeWidth: CGFloat = 24
-            ZStack(alignment: .leading) {
-              VStack(alignment: .leading, spacing: 2) {
-                MarqueeText(
-                  text: track.title,
-                  font: .title2.weight(.semibold),
-                  speed: 32,
-                  pauseDuration: 1.8,
-                  spacing: 36,
-                  isPaused: !player.isPlaying,
-                  resetKey: track.id,
-                  syncGroup: "full-player-track-info",
-                  syncOrder: 0
-                )
-                .foregroundStyle(titleColor)
-                .frame(height: 28, alignment: .leading)
-                .trackInfoOverflowFadeMask(
-                  text: track.title,
-                  font: .title2.weight(.semibold),
-                  trailingFadeWidth: fadeWidth
-                )
-
-                MarqueeText(
-                  text: subtitle,
-                  font: .body,
-                  speed: 32,
-                  pauseDuration: 1.8,
-                  spacing: 36,
-                  isPaused: !player.isPlaying,
-                  resetKey: track.id,
-                  syncGroup: "full-player-track-info",
-                  syncOrder: 1
-                )
-                .foregroundStyle(subtitleColor)
-                .frame(height: 22, alignment: .leading)
-                .trackInfoOverflowFadeMask(
-                  text: subtitle,
-                  font: .body,
-                  trailingFadeWidth: fadeWidth
-                )
-              }
-              .id(track.id)
-              .transition(metadataTransition)
-            }
-            .animation(
-              isTransitioning || reduceMotion
-                ? nil : .spring(response: 0.34, dampingFraction: 0.88),
-              value: track.id
-            )
-            Spacer(minLength: 4)
-            let isFavourite = library.isFavourite(track.id)
-            HStack(spacing: 2) {
-              Button {
-                library.toggleFavourite(track.id)
-              } label: {
-                Image(systemName: isFavourite ? "heart.fill" : "heart")
-                  .font(.title2)
-                  .foregroundStyle(isFavourite ? titleColor : titleColor.opacity(0.82))
-                  .frame(minWidth: 40, minHeight: 40)
-                  .contentShape(Rectangle())
-              }
-              .buttonStyle(.borderless)
-              .contentTransition(.symbolEffect(.replace))
-              .symbolEffect(.bounce, value: reduceMotion ? false : isFavourite)
-              .accessibilityLabel(L10n.tr("Favourite"))
-
-              Menu {
-                TrackMenuItems(ids: [track.id], favouriteID: track.id)
-                Divider()
-                Menu {
-                  LyricsMenuContent(
-                    lyrics: headerLyrics,
-                    source: headerLyricsSource,
-                    showImporter: $showLyricsImporter,
-                    showCloudSearch: $showLyricsCloudSearch,
-                    importError: $lyricsImportError,
-                    onLyricsChanged: onLyricsChanged
+          VStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+              let subtitle =
+                "\(L10n.displayArtist(track.artist)) — \(L10n.displayAlbum(track.album))"
+              let fadeWidth: CGFloat = 24
+              ZStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 2) {
+                  MarqueeText(
+                    text: track.title,
+                    font: .title2.weight(.semibold),
+                    speed: 32,
+                    pauseDuration: 1.8,
+                    spacing: 36,
+                    isPaused: !player.isPlaying,
+                    resetKey: track.id,
+                    syncGroup: "full-player-track-info",
+                    syncOrder: 0
                   )
-                } label: {
-                  Label(L10n.tr("Lyrics"), systemImage: "quote.bubble")
+                  .foregroundStyle(titleColor)
+                  .frame(height: 28, alignment: .leading)
+                  .trackInfoOverflowFadeMask(
+                    text: track.title,
+                    font: .title2.weight(.semibold),
+                    trailingFadeWidth: fadeWidth
+                  )
+
+                  MarqueeText(
+                    text: subtitle,
+                    font: .body,
+                    speed: 32,
+                    pauseDuration: 1.8,
+                    spacing: 36,
+                    isPaused: !player.isPlaying,
+                    resetKey: track.id,
+                    syncGroup: "full-player-track-info",
+                    syncOrder: 1
+                  )
+                  .foregroundStyle(subtitleColor)
+                  .frame(height: 22, alignment: .leading)
+                  .trackInfoOverflowFadeMask(
+                    text: subtitle,
+                    font: .body,
+                    trailingFadeWidth: fadeWidth
+                  )
                 }
-              } label: {
-                Image(systemName: "ellipsis.circle")
-                  .font(.title2)
-                  .foregroundStyle(titleColor.opacity(0.88))
-                  .frame(width: 36, height: 36)
-                  .clipShape(Circle())
-                  .contentShape(Circle())
+                .id(track.id)
+                .transition(metadataTransition)
               }
-              .buttonStyle(.plain)
-              .accessibilityLabel(L10n.tr("Song options"))
-
-              volumeButton
-            }
-            .opacity(isVolumeExpanded ? 0 : 1)
-            .allowsHitTesting(!isVolumeExpanded)
-            .accessibilityHidden(isVolumeExpanded)
-            .overlay(alignment: .trailing) {
-              if isVolumeExpanded {
-                FullPlayerVolumePill(
-                  volume: player.volume,
-                  isMuted: player.isMuted,
-                  tintColor: titleColor,
-                  onToggleMute: { player.toggleMute() },
-                  onChangeVolume: { newVal in
-                    if player.isMuted && newVal > 0.001 {
-                      player.toggleMute()
-                    }
-                    player.volume = Float(newVal)
-                  },
-                  onDismiss: {
-                    withAnimation(
-                      reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)
-                    ) {
-                      isVolumeExpanded = false
-                    }
-                  }
-                )
-                .transition(.scale(scale: 0.92, anchor: .trailing).combined(with: .opacity))
-                .zIndex(10)
-              }
-            }
-            .onChange(of: track.id) { _, _ in
-              isVolumeExpanded = false
-            }
-            .onDisappear {
-              isVolumeExpanded = false
-            }
-          }
-
-          PlaybackScrubber()
-            .tint(titleColor)
-            .foregroundStyle(titleColor)
-          transport
-          if let activeQueue = queues.active {
-            HStack(spacing: 0) {
-              MarqueeText(
-                text: L10n.displayQueueName(activeQueue.name),
-                font: .footnote,
-                alignment: .center
+              .animation(
+                isTransitioning || reduceMotion
+                  ? nil : .spring(response: 0.34, dampingFraction: 0.88),
+                value: track.id
               )
-              if !positionText.isEmpty {
-                Text(" · " + positionText)
-                  .lineLimit(1)
-                  .fixedSize(horizontal: true, vertical: false)
-                  .layoutPriority(1)
+              Spacer(minLength: 4)
+              let isFavourite = library.isFavourite(track.id)
+              HStack(spacing: 2) {
+                Button {
+                  library.toggleFavourite(track.id)
+                } label: {
+                  Image(systemName: isFavourite ? "heart.fill" : "heart")
+                    .font(.title2)
+                    .foregroundStyle(isFavourite ? titleColor : titleColor.opacity(0.82))
+                    .frame(minWidth: 40, minHeight: 40)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: reduceMotion ? false : isFavourite)
+                .accessibilityLabel(L10n.tr("Favourite"))
+
+                Menu {
+                  TrackMenuItems(ids: [track.id], favouriteID: track.id)
+                  Divider()
+                  Menu {
+                    LyricsMenuContent(
+                      lyrics: headerLyrics,
+                      source: headerLyricsSource,
+                      showImporter: $showLyricsImporter,
+                      showCloudSearch: $showLyricsCloudSearch,
+                      importError: $lyricsImportError,
+                      onLyricsChanged: onLyricsChanged
+                    )
+                  } label: {
+                    Label(L10n.tr("Lyrics"), systemImage: "quote.bubble")
+                  }
+                } label: {
+                  Image(systemName: "ellipsis.circle")
+                    .font(.title2)
+                    .foregroundStyle(titleColor.opacity(0.88))
+                    .frame(width: 36, height: 36)
+                    .clipShape(Circle())
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L10n.tr("Song options"))
+
+                volumeButton
+              }
+              .opacity(isVolumeExpanded ? 0 : 1)
+              .allowsHitTesting(!isVolumeExpanded)
+              .accessibilityHidden(isVolumeExpanded)
+              .overlay(alignment: .trailing) {
+                if isVolumeExpanded {
+                  FullPlayerVolumePill(
+                    volume: player.volume,
+                    isMuted: player.isMuted,
+                    tintColor: titleColor,
+                    onToggleMute: { player.toggleMute() },
+                    onChangeVolume: { newVal in
+                      if player.isMuted && newVal > 0.001 {
+                        player.toggleMute()
+                      }
+                      player.volume = Float(newVal)
+                    },
+                    onDismiss: {
+                      withAnimation(
+                        reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.84)
+                      ) {
+                        isVolumeExpanded = false
+                      }
+                    }
+                  )
+                  .transition(.scale(scale: 0.92, anchor: .trailing).combined(with: .opacity))
+                  .zIndex(10)
+                }
+              }
+              .onChange(of: track.id) { _, _ in
+                isVolumeExpanded = false
+              }
+              .onDisappear {
+                isVolumeExpanded = false
               }
             }
-            .font(.footnote)
-            .foregroundStyle(subtitleColor)
-            .frame(maxWidth: .infinity)
+
+            PlaybackScrubber()
+              .tint(titleColor)
+              .foregroundStyle(titleColor)
+            transport
+            if let activeQueue = queues.active {
+              HStack(spacing: 0) {
+                MarqueeText(
+                  text: L10n.displayQueueName(activeQueue.name),
+                  font: .footnote,
+                  alignment: .center
+                )
+                if !positionText.isEmpty {
+                  Text(" · " + positionText)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
+                }
+              }
+              .font(.footnote)
+              .foregroundStyle(subtitleColor)
+              .frame(maxWidth: .infinity)
+            }
           }
-        }
-        .padding(.horizontal, lowerSectionHorizontalPadding)
+          .padding(.horizontal, lowerSectionHorizontalPadding)
         }
         .frame(maxWidth: 480)
 
@@ -1480,7 +1481,8 @@ private struct ArtworkBlurredGradientBackdrop: View {
     }
 
     let artworkStore = library.artwork
-    let result = await Task.detached(priority: .userInitiated) { () -> (PlayerExtractedPalette, NSImage?) in
+    let result = await Task.detached(priority: .userInitiated) {
+      () -> (PlayerExtractedPalette, NSImage?) in
       guard let loaded = await MainActor.run(body: { artworkStore.image(forKey: key) }) else {
         return (.fallback, nil)
       }
@@ -1497,8 +1499,8 @@ private struct ArtworkBlurredGradientBackdrop: View {
   }
 }
 
-private extension PlayerPage {
-  var volumeButton: some View {
+extension PlayerPage {
+  fileprivate var volumeButton: some View {
     let effectiveVolume = Double(player.isMuted ? 0 : min(max(player.volume, 0), 1))
     let iconName: String = {
       if player.isMuted || effectiveVolume <= 0.001 { return "speaker.slash.fill" }

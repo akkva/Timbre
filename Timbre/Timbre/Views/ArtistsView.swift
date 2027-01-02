@@ -49,18 +49,22 @@ private enum ArtistSorter {
         return isDescending ? (rawCmp == .orderedDescending) : (rawCmp == .orderedAscending)
       case .albumCount:
         if lhs.albumCount != rhs.albumCount {
-          return isDescending ? (lhs.albumCount > rhs.albumCount) : (lhs.albumCount < rhs.albumCount)
+          return isDescending
+            ? (lhs.albumCount > rhs.albumCount) : (lhs.albumCount < rhs.albumCount)
         }
         if lhs.trackCount != rhs.trackCount {
-          return isDescending ? (lhs.trackCount > rhs.trackCount) : (lhs.trackCount < rhs.trackCount)
+          return isDescending
+            ? (lhs.trackCount > rhs.trackCount) : (lhs.trackCount < rhs.trackCount)
         }
         return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
       case .songCount:
         if lhs.trackCount != rhs.trackCount {
-          return isDescending ? (lhs.trackCount > rhs.trackCount) : (lhs.trackCount < rhs.trackCount)
+          return isDescending
+            ? (lhs.trackCount > rhs.trackCount) : (lhs.trackCount < rhs.trackCount)
         }
         if lhs.albumCount != rhs.albumCount {
-          return isDescending ? (lhs.albumCount > rhs.albumCount) : (lhs.albumCount < rhs.albumCount)
+          return isDescending
+            ? (lhs.albumCount > rhs.albumCount) : (lhs.albumCount < rhs.albumCount)
         }
         return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
       }
@@ -916,7 +920,8 @@ struct ArtistDetailView: View {
   @Environment(\.themeManager) private var themeManager
   @AppStorage("artistDetailAlbumSortDescending") private var sortAlbumsDescending: Bool = true
   @AppStorage("artistDetailSongSortField") private var songSortField: ArtistSongSortField = .title
-  @AppStorage("artistDetailSongSortDirection") private var songSortDirection: SortDirection = .ascending
+  @AppStorage("artistDetailSongSortDirection") private var songSortDirection: SortDirection =
+    .ascending
   @State private var availableWidth: CGFloat = 0
   @State private var topSafeAreaInset: CGFloat = 0
   @State private var scrollOffset: CGFloat = 0
@@ -1133,7 +1138,8 @@ struct ArtistDetailView: View {
       ? max(scrollOffset, tabSwitchCollapseOffset ?? (stickyThreshold + 130))
       : scrollOffset
     let artistCollapse = DetailHeaderCollapse.progress(scrollOffset: effectiveCollapseOffset)
-    let showArtistStickyHeader = (scrollOffset > (stickyThreshold + 12) && canStaySticky) || isTabLockedSticky
+    let showArtistStickyHeader =
+      (scrollOffset > (stickyThreshold + 12) && canStaySticky) || isTabLockedSticky
     let backdropHeight = HeroHeaderBackdropLayout.backdropHeight(
       for: .artist,
       usesWideHero: usesWideHero,
@@ -1237,7 +1243,9 @@ struct ArtistDetailView: View {
           tabScrollOffsets[previousTab] = scrollOffset
           let stickyHeaderHeight: CGFloat = 84
           let hasScrollSpaceForTarget = maxScrollableOffset > (stickyThreshold + stickyHeaderHeight)
-          let wasSticky = (scrollOffset > (stickyThreshold + 12) || lockedStickyWhenSwitchingTab) && hasScrollSpaceForTarget
+          let wasSticky =
+            (scrollOffset > (stickyThreshold + 12) || lockedStickyWhenSwitchingTab)
+            && hasScrollSpaceForTarget
 
           if wasSticky {
             lockedStickyWhenSwitchingTab = true
@@ -1612,12 +1620,8 @@ private struct ArtistDetailTrackRowView: View {
         if isCurrent {
           let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
             .foregroundStyle(activeTint)
-          if #available(macOS 14.0, *) {
-            indicator.symbolEffect(
-              .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
-          } else {
-            indicator
-          }
+          indicator.symbolEffect(
+            .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
         }
         Text(formattedDuration)
           .font(.body.monospacedDigit())
@@ -1676,7 +1680,9 @@ private struct ArtistDetailAlbumsRowsContent: View {
       let start = rowIndex * colCount
       let end = min(start + colCount, albums.count)
       let rowAlbums = Array(albums[start..<end])
-      let rowWidth = cardWidth.map { $0 * CGFloat(colCount) + 20 * CGFloat(max(0, colCount - 1)) } ?? availableWidth
+      let rowWidth =
+        cardWidth.map { $0 * CGFloat(colCount) + 20 * CGFloat(max(0, colCount - 1)) }
+        ?? availableWidth
 
       AlbumGrid(
         albums: rowAlbums,

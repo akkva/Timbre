@@ -556,7 +556,7 @@ struct TrackInfoOverflowFadeMaskModifier: ViewModifier {
             stops: [
               .init(color: .black, location: 0),
               .init(color: .black, location: trailStart),
-              .init(color: .clear, location: 1)
+              .init(color: .clear, location: 1),
             ],
             startPoint: .leading,
             endPoint: .trailing

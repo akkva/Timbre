@@ -30,10 +30,14 @@ struct SettingsView: View {
   @State private var relocatingRootID: UUID?
   @State private var folderImportError: String?
   @State private var lyricsPreferences = LyricsPreferencesStore()
-  @AppStorage(SyllableAnimationStyle.storageKey) private var syllableAnimationRaw = SyllableAnimationStyle.standard.rawValue
-  @AppStorage(LyricsTranslationKeys.onlyCurrentLineTranslation) private var onlyCurrentLineTranslation = false
-  @AppStorage(LyricsTranslationKeys.dimNonHighlightedLines) private var dimNonHighlightedLines = false
-  @AppStorage("preventSystemSleepDuringPlayback") private var preventSystemSleepDuringPlayback = false
+  @AppStorage(SyllableAnimationStyle.storageKey) private var syllableAnimationRaw =
+    SyllableAnimationStyle.standard.rawValue
+  @AppStorage(LyricsTranslationKeys.onlyCurrentLineTranslation) private
+    var onlyCurrentLineTranslation = false
+  @AppStorage(LyricsTranslationKeys.dimNonHighlightedLines) private var dimNonHighlightedLines =
+    false
+  @AppStorage("preventSystemSleepDuringPlayback") private var preventSystemSleepDuringPlayback =
+    false
 
   @State private var draftFontSize: Double?
   @State private var isEditingFontSize = false

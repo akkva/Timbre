@@ -238,7 +238,8 @@ final class AppNavigation {
       && sidebarDetailPath.isEmpty
       && libraryPath.isEmpty
 
-    if isInTopLevelRecentlyAdded || isInTopLevelAlbums || isInTopLevelArtists || isInTopLevelGenres {
+    if isInTopLevelRecentlyAdded || isInTopLevelAlbums || isInTopLevelArtists || isInTopLevelGenres
+    {
       showPlayer = false
       currentPageSearchFocusTrigger += 1
     } else {

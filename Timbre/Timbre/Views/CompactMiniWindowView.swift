@@ -204,7 +204,8 @@ struct CompactMiniWindowView: View {
     }
     let artist = L10n.displayArtist(track.artist)
     let mirror = Mirror(reflecting: track)
-    let album = mirror.children.first(where: { $0.label == "album" || $0.label == "albumTitle" })?
+    let album =
+      mirror.children.first(where: { $0.label == "album" || $0.label == "albumTitle" })?
       .value as? String
     let trimmedAlbum = album?.trimmingCharacters(in: .whitespacesAndNewlines)
     return (artist, (trimmedAlbum?.isEmpty == false) ? trimmedAlbum : nil)
@@ -627,7 +628,8 @@ struct CompactMiniWindowView: View {
     let hasPanel = hasExpandedArtworkPanel
     let isExpandedArtworkOnly = isArtworkExpanded && !hasPanel
     let useExpandedSwitchTransitions = isExpandedArtworkOnly && !isArtworkResizing && !reduceMotion
-    let artworkPauseScale: CGFloat = (isExpandedArtworkOnly && !reduceMotion)
+    let artworkPauseScale: CGFloat =
+      (isExpandedArtworkOnly && !reduceMotion)
       ? (player.isPlaying ? 1.0 : 0.88)
       : 1.0
 
@@ -638,7 +640,8 @@ struct CompactMiniWindowView: View {
       let controlsAreaHeight: CGFloat = 86
       let titleBlockHeight: CGFloat = isArtworkExpanded ? 56 : 50
       let collapsedHeaderShiftY: CGFloat = 6
-      let topPadding: CGFloat = isArtworkExpanded
+      let topPadding: CGFloat =
+        isArtworkExpanded
         ? min(26, max(18, geo.size.height * 0.045))
         : (12 + collapsedHeaderShiftY)
 
@@ -736,7 +739,10 @@ struct CompactMiniWindowView: View {
           VStack(alignment: .leading, spacing: 1.5) {
             HStack(spacing: 4) {
               Text(track?.title ?? L10n.tr("Not Playing"))
-                .font(isExpandedArtworkOnly ? .headline.weight(.semibold) : .subheadline.weight(.semibold))
+                .font(
+                  isExpandedArtworkOnly
+                    ? .headline.weight(.semibold) : .subheadline.weight(.semibold)
+                )
                 .lineLimit(1)
 
               if let track {
@@ -1119,7 +1125,9 @@ struct CompactMiniWindowView: View {
       }
       .frame(width: 26, height: 26, alignment: .trailing)
     }
-    .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84), value: isVolumePopoverExpanded)
+    .animation(
+      reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.84),
+      value: isVolumePopoverExpanded)
   }
 
   private var drawerSwitcher: some View {
@@ -1140,7 +1148,8 @@ struct CompactMiniWindowView: View {
             reduceMotion
               ? .opacity
               : .asymmetric(
-                insertion: .opacity.combined(with: .offset(x: -TimbreMotion.peerSlideOffset * 0.45)),
+                insertion: .opacity.combined(
+                  with: .offset(x: -TimbreMotion.peerSlideOffset * 0.45)),
                 removal: .opacity
               )
           )
@@ -1342,10 +1351,10 @@ private struct ArtworkAmbientBackdrop: View {
         colors: colorScheme == .dark
           ? [Color.black.opacity(0.24), Color.clear, Color.black.opacity(0.44)]
           : [
-              Color(red: 0.88, green: 0.89, blue: 0.91).opacity(0.32),
-              Color.clear,
-              Color(red: 0.74, green: 0.75, blue: 0.78).opacity(0.38)
-            ],
+            Color(red: 0.88, green: 0.89, blue: 0.91).opacity(0.32),
+            Color.clear,
+            Color(red: 0.74, green: 0.75, blue: 0.78).opacity(0.38),
+          ],
         startPoint: .top,
         endPoint: .bottom
       )
@@ -1860,26 +1869,29 @@ private final class MiniPlayerAnchorController {
       return
     }
 
-    NSAnimationContext.runAnimationGroup({ context in
-      context.duration = duration
-      context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
-      context.allowsImplicitAnimation = true
-      window.animator().setFrame(targetFrame, display: true)
-    }, completionHandler: { [weak self] in
-      Task { @MainActor in
-        guard let self else { return }
-        if let win = self.window, let pinnedTop = self.lockedTopY {
-          var finalFrame = win.frame
-          if abs(finalFrame.maxY - pinnedTop) > 0.5 || abs(finalFrame.height - targetHeight) > 0.5 {
-            finalFrame.size.height = targetHeight
-            finalFrame.origin.y = pinnedTop - targetHeight
-            win.setFrame(finalFrame, display: false, animate: false)
+    NSAnimationContext.runAnimationGroup(
+      { context in
+        context.duration = duration
+        context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+        context.allowsImplicitAnimation = true
+        window.animator().setFrame(targetFrame, display: true)
+      },
+      completionHandler: { [weak self] in
+        Task { @MainActor in
+          guard let self else { return }
+          if let win = self.window, let pinnedTop = self.lockedTopY {
+            var finalFrame = win.frame
+            if abs(finalFrame.maxY - pinnedTop) > 0.5 || abs(finalFrame.height - targetHeight) > 0.5
+            {
+              finalFrame.size.height = targetHeight
+              finalFrame.origin.y = pinnedTop - targetHeight
+              win.setFrame(finalFrame, display: false, animate: false)
+            }
           }
+          self.isProgrammaticAnimating = false
+          completion?()
         }
-        self.isProgrammaticAnimating = false
-        completion?()
-      }
-    })
+      })
   }
 
   func endTransition() {
@@ -2097,7 +2109,8 @@ private struct CompactArtworkContextMenuItems: View {
     }
 
     if let activeQueue = queues.active,
-       let idx = activeQueue.trackIDs.firstIndex(of: track.id) {
+      let idx = activeQueue.trackIDs.firstIndex(of: track.id)
+    {
       Divider()
       Button(role: .destructive) {
         queues.updateActive { $0.remove(at: idx) }

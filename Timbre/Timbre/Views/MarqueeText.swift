@@ -133,7 +133,7 @@ struct MarqueeText: View {
                 .onChange(of: geo.size.width) { _, w in textWidth = w }
             }
           }
-        .allowsHitTesting(false)
+          .allowsHitTesting(false)
       }
       .overlay(alignment: .leading) {
         if shouldScroll {
@@ -257,12 +257,12 @@ struct MarqueeText: View {
       while isPaused && !Task.isCancelled {
         isScrolling = false
         let frozen = offset
-            pausedOffset = frozen
-            var freezeTx = Transaction()
-            freezeTx.disablesAnimations = true
-            withTransaction(freezeTx) {
-              offset = frozen
-            }
+        pausedOffset = frozen
+        var freezeTx = Transaction()
+        freezeTx.disablesAnimations = true
+        withTransaction(freezeTx) {
+          offset = frozen
+        }
         try? await Task.sleep(for: .milliseconds(100))
       }
       guard !Task.isCancelled else { return false }
@@ -273,15 +273,15 @@ struct MarqueeText: View {
       let targetOffset = -distance
 
       isScrolling = true
-            var snapTx = Transaction()
-            snapTx.disablesAnimations = true
-            withTransaction(snapTx) {
-              offset = startOffset
-            }
-            await Task.yield()
-            withAnimation(.linear(duration: segDuration)) {
-              offset = targetOffset
-            }
+      var snapTx = Transaction()
+      snapTx.disablesAnimations = true
+      withTransaction(snapTx) {
+        offset = startOffset
+      }
+      await Task.yield()
+      withAnimation(.linear(duration: segDuration)) {
+        offset = targetOffset
+      }
 
       let finished = await waitSegmentOrPause(start: segStart, duration: segDuration)
       guard !Task.isCancelled else { return false }

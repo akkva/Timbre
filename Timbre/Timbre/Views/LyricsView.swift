@@ -70,13 +70,15 @@ enum SyllableAnimationStyle: String, CaseIterable, Identifiable {
     }
     set {
       UserDefaults.standard.set(newValue.rawValue, forKey: storageKey)
-      NotificationCenter.default.post(name: .timbreSyllableAnimationStyleDidChange, object: newValue.rawValue)
+      NotificationCenter.default.post(
+        name: .timbreSyllableAnimationStyleDidChange, object: newValue.rawValue)
     }
   }
 }
 
 extension Notification.Name {
-  static let timbreSyllableAnimationStyleDidChange = Notification.Name("timbreSyllableAnimationStyleDidChange")
+  static let timbreSyllableAnimationStyleDidChange = Notification.Name(
+    "timbreSyllableAnimationStyleDidChange")
 }
 
 struct LyricsView: View {
@@ -100,9 +102,12 @@ struct LyricsView: View {
   @Environment(\.isFullPlayerLyrics) private var isFullPlayerLyrics
 
   @AppStorage(LyricsTranslationKeys.showTranslation) private var showTranslation = true
-  @AppStorage(LyricsTranslationKeys.onlyCurrentLineTranslation) private var onlyCurrentLineTranslation = false
-  @AppStorage(LyricsTranslationKeys.dimNonHighlightedLines) private var dimNonHighlightedLines = false
-  @AppStorage(SyllableAnimationStyle.storageKey) private var syllableAnimationRaw = SyllableAnimationStyle.standard.rawValue
+  @AppStorage(LyricsTranslationKeys.onlyCurrentLineTranslation) private
+    var onlyCurrentLineTranslation = false
+  @AppStorage(LyricsTranslationKeys.dimNonHighlightedLines) private var dimNonHighlightedLines =
+    false
+  @AppStorage(SyllableAnimationStyle.storageKey) private var syllableAnimationRaw =
+    SyllableAnimationStyle.standard.rawValue
   @State private var lyricsPreferences = LyricsPreferencesStore()
   @State private var lyrics: Lyrics?
   @State private var source: LyricsSource?
@@ -1044,8 +1049,10 @@ private struct TimedLyricsScrollView: View {
           let isSyllableCurrent = isCurrent && !line.syllables.isEmpty
           let anchorIndex = activeGroupIndex ?? index
           let distance = abs(index - anchorIndex)
-          let lineOpacity = isSyllableCurrent ? 1.0 : opacityForLine(isCurrent: isCurrent, distance: distance)
-          let lineScale = isSyllableCurrent ? 1.0 : scaleForLine(isCurrent: isCurrent, distance: distance)
+          let lineOpacity =
+            isSyllableCurrent ? 1.0 : opacityForLine(isCurrent: isCurrent, distance: distance)
+          let lineScale =
+            isSyllableCurrent ? 1.0 : scaleForLine(isCurrent: isCurrent, distance: distance)
           let shouldShowLineTranslation =
             showTranslation && (!onlyCurrentLineTranslation || isCurrent)
 
@@ -1138,18 +1145,10 @@ private struct TimedLyricsScrollView: View {
     .scrollIndicators(.never)
     .background(Color.clear)
 
-    if #available(macOS 15.0, *) {
-      baseScroll.onScrollPhaseChange { _, newPhase in
-        if newPhase == .interacting || newPhase == .decelerating {
-          beginManualScrollGrace(proxy: proxy)
-        }
+    baseScroll.onScrollPhaseChange { _, newPhase in
+      if newPhase == .interacting || newPhase == .decelerating {
+        beginManualScrollGrace(proxy: proxy)
       }
-    } else {
-      baseScroll.simultaneousGesture(
-        DragGesture(minimumDistance: 6).onChanged { _ in
-          beginManualScrollGrace(proxy: proxy)
-        }
-      )
     }
   }
 
@@ -1395,19 +1394,21 @@ private struct SyllableCanvasLineView: View {
 
   private func resolvedDisplayColor(_ color: Color) -> Color {
     #if canImport(AppKit)
-    let nsColor = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(color)
-    return Color(
-      red: Double(nsColor.redComponent),
-      green: Double(nsColor.greenComponent),
-      blue: Double(nsColor.blueComponent),
-      opacity: Double(nsColor.alphaComponent)
-    )
+      let nsColor = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(color)
+      return Color(
+        red: Double(nsColor.redComponent),
+        green: Double(nsColor.greenComponent),
+        blue: Double(nsColor.blueComponent),
+        opacity: Double(nsColor.alphaComponent)
+      )
     #else
-    return color
+      return color
     #endif
   }
 
-  private func syllableProgress(at index: Int, in syllables: [LyricSyllable], smooth: Bool) -> Double {
+  private func syllableProgress(at index: Int, in syllables: [LyricSyllable], smooth: Bool)
+    -> Double
+  {
     let syl = syllables[index]
     let start = syl.start
     let nextStart = index + 1 < syllables.count ? syllables[index + 1].start : nil
@@ -1446,7 +1447,8 @@ private struct SyllableHighlightTokenView: View {
 
   var body: some View {
     let clampedP = min(max(progress, 0), 1)
-    let activeFeatherW: CGFloat = (featherEdges && clampedP > 0.02 && clampedP < 0.98) ? featherWidth : 0
+    let activeFeatherW: CGFloat =
+      (featherEdges && clampedP > 0.02 && clampedP < 0.98) ? featherWidth : 0
     let tokenRangeStart = syllableCount > 0 ? Double(syllableIndex) / Double(syllableCount) : 0
     let tokenRangeEnd = syllableCount > 0 ? Double(syllableIndex + 1) / Double(syllableCount) : 1
     let bandHalfWidth: Double = 0.14
@@ -1485,7 +1487,8 @@ private struct SyllableHighlightTokenView: View {
                 let fillW = totalW * clampedP
                 HStack(spacing: 0) {
                   Rectangle()
-                    .frame(width: max(0, fillW - activeFeatherW * 0.5), height: geo.size.height + 24)
+                    .frame(
+                      width: max(0, fillW - activeFeatherW * 0.5), height: geo.size.height + 24)
                   if activeFeatherW > 0 {
                     LinearGradient(
                       stops: [
@@ -1524,7 +1527,8 @@ private struct SyllableFlowLayout: Layout {
     let wrapWidth = effectiveWrapWidth(proposalWidth: proposal.width)
     let rows = computeRows(maxWidth: wrapWidth, subviews: subviews)
     guard !rows.isEmpty else { return CGSize(width: wrapWidth, height: 0) }
-    let totalHeight = rows.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(rows.count - 1, 0))
+    let totalHeight =
+      rows.reduce(0) { $0 + $1.height } + lineSpacing * CGFloat(max(rows.count - 1, 0))
     return CGSize(width: ceil(wrapWidth), height: ceil(totalHeight))
   }
 
@@ -1630,7 +1634,8 @@ private struct SyllableFlowLayout: Layout {
         current = Row()
       }
       for idx in group {
-        current.items.append(RowItem(index: idx, width: sizes[idx].width, height: sizes[idx].height))
+        current.items.append(
+          RowItem(index: idx, width: sizes[idx].width, height: sizes[idx].height))
       }
       current.width += groupWidth
       current.height = max(current.height, groupHeight)

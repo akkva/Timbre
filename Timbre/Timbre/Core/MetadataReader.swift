@@ -30,10 +30,11 @@ extension MetadataReading {
 struct MetadataReader: MetadataReading {
   func readLyrics(_ url: URL) async -> String? {
     if AudioHeaderParser.detectFormat(url: url) == .flac,
-       let flac = FLACTags.read(url),
-       let text = (flac.comments["LYRICS"] ?? flac.comments["UNSYNCEDLYRICS"])?
-         .trimmingCharacters(in: .whitespacesAndNewlines),
-       !text.isEmpty {
+      let flac = FLACTags.read(url),
+      let text = (flac.comments["LYRICS"] ?? flac.comments["UNSYNCEDLYRICS"])?
+        .trimmingCharacters(in: .whitespacesAndNewlines),
+      !text.isEmpty
+    {
       return text
     }
 
@@ -49,7 +50,8 @@ struct MetadataReader: MetadataReading {
       if item.identifier == .id3MetadataUnsynchronizedLyric
         || item.identifier == .iTunesMetadataLyrics
         || keyStr == "LYRICS"
-        || keyStr == "UNSYNCEDLYRICS" {
+        || keyStr == "UNSYNCEDLYRICS"
+      {
         if let val = await Self.itemString(item) {
           return val
         }

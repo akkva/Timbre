@@ -38,14 +38,14 @@ enum ArtistSplitter {
   private static let placeholderPrefix = "\u{1E}PROTECTED_"
   private static let placeholderSuffix = "\u{1E}"
   private static let commaVariants: [String] = [
-    ",",       // ASCII comma (U+002C)
-    "，",      // Fullwidth comma (U+FF0C)
-    "、",      // Ideographic comma (U+3001)
-    "､",       // Halfwidth ideographic comma (U+FF61)
-    "‚",       // Single low-9 quotation mark (U+201A)
-    "„",       // Double low-9 quotation mark (U+201E)
-    "﹐",      // Small comma (U+FE50)
-    "﹑",      // Small ideographic comma (U+FE51)
+    ",",  // ASCII comma (U+002C)
+    "，",  // Fullwidth comma (U+FF0C)
+    "、",  // Ideographic comma (U+3001)
+    "､",  // Halfwidth ideographic comma (U+FF61)
+    "‚",  // Single low-9 quotation mark (U+201A)
+    "„",  // Double low-9 quotation mark (U+201E)
+    "﹐",  // Small comma (U+FE50)
+    "﹑",  // Small ideographic comma (U+FE51)
   ]
 
   static func split(_ rawArtist: String, settings: ArtistSplitSettings) -> [String] {

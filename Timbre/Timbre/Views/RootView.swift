@@ -383,16 +383,18 @@ private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
         ToolbarItemsVisibilityController.setItemsHidden(false, in: target)
         FullscreenToolbarController.apply(hideToolbar: false, in: target)
       }
-      .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
-        if let window = note.object as? NSWindow, hostWindow == nil || window === hostWindow {
-          scheduleWindowChromeSync(delayMs: 0)
-        }
+      .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification))
+    { note in
+      if let window = note.object as? NSWindow, hostWindow == nil || window === hostWindow {
+        scheduleWindowChromeSync(delayMs: 0)
       }
-      .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
-        if let window = note.object as? NSWindow, hostWindow == nil || window === hostWindow {
-          scheduleWindowChromeSync(delayMs: 0)
-        }
+    }
+      .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification))
+    { note in
+      if let window = note.object as? NSWindow, hostWindow == nil || window === hostWindow {
+        scheduleWindowChromeSync(delayMs: 0)
       }
+    }
       .onChange(of: overlayVisible) { _, _ in
         scheduleWindowChromeSync(delayMs: 0)
       }

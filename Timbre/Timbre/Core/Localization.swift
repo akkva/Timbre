@@ -707,7 +707,7 @@ enum L10n {
     "End of current song": "当前歌曲播放结束后",
     "Stops in %@": "将在 %@ 后停止",
     "Stops at the end of this song": "将在当前歌曲结束后停止",
-    
+
     "Genres": "类型",
     "Unknown Genre": "未知曲风",
     "Soundtrack": "原声带",

@@ -48,7 +48,9 @@ enum LibrarySidebarItem: String, CaseIterable, Identifiable {
     let parsed = Set(
       rawValue
         .split(separator: ",")
-        .compactMap { LibrarySidebarItem(rawValue: String($0).trimmingCharacters(in: .whitespaces)) }
+        .compactMap {
+          LibrarySidebarItem(rawValue: String($0).trimmingCharacters(in: .whitespaces))
+        }
     )
     return parsed.isEmpty ? Set(allCases) : parsed
   }
@@ -256,7 +258,8 @@ struct SidebarRootView: View {
         if navigation.suppressNextSidebarSelectionReset {
           navigation.suppressNextSidebarSelectionReset = false
         } else {
-          let hadSubRoute = !navigation.sidebarDetailPath.isEmpty || navigation.isLyricsSourcesPresented
+          let hadSubRoute =
+            !navigation.sidebarDetailPath.isEmpty || navigation.isLyricsSourcesPresented
           navigation.resetSidebarDetailPath()
           if hadSubRoute {
             detailStackResetID = UUID()
@@ -301,7 +304,9 @@ struct SidebarRootView: View {
     }()
     guard isLibrarySelection, !allowedSidebarItems.contains(activeSelection) else { return }
     let fallback =
-      (allowed.contains(.songs) ? LibrarySidebarItem.songs : LibrarySidebarItem.allCases.first { allowed.contains($0) })?.sidebarItem
+      (allowed.contains(.songs)
+      ? LibrarySidebarItem.songs : LibrarySidebarItem.allCases.first { allowed.contains($0) })?
+      .sidebarItem
       ?? .songs
     lastValidSelection = fallback
     navigation.selectSidebar(fallback)
@@ -479,7 +484,8 @@ struct SidebarRootView: View {
         .padding(.top, 12)
         .padding(.bottom, 2)
 
-        let itemsToRender = isEditingLibraryItems ? LibrarySidebarItem.allCases : orderedVisibleLibraryItems
+        let itemsToRender =
+          isEditingLibraryItems ? LibrarySidebarItem.allCases : orderedVisibleLibraryItems
         ForEach(itemsToRender) { item in
           let isChecked = visibleLibraryItems.contains(item)
           let canUncheck = visibleLibraryItems.count > 1 || !isChecked

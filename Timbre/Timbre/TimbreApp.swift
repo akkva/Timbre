@@ -18,7 +18,8 @@ private final class ToolbarContextMenuSuppressor: NSObject {
   }
 
   private func installMonitor() {
-    localMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
+    localMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) {
+      [weak self] event in
       guard let self, let window = self.targetWindow, event.window === window else {
         return event
       }
@@ -123,7 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
     let miniPlayers = NSApp.windows.filter { $0.identifier?.rawValue == "mini-player" }
-    if let activeMini = miniPlayers.first(where: { $0.isVisible || $0.isMiniaturized }) ?? miniPlayers.first {
+    if let activeMini = miniPlayers.first(where: { $0.isVisible || $0.isMiniaturized })
+      ?? miniPlayers.first
+    {
       if activeMini.isMiniaturized {
         activeMini.deminiaturize(nil)
       }
@@ -335,7 +338,7 @@ final class AppModel {
       "x": rect.origin.x,
       "y": rect.origin.y,
       "width": rect.size.width,
-      "height": rect.size.height
+      "height": rect.size.height,
     ]
     UserDefaults.standard.set(payload, forKey: Self.miniPlayerFrameKey)
   }
@@ -386,7 +389,8 @@ final class AppModel {
     }
 
     let existingMiniWindows = miniPlayerWindows()
-    let hasOpenMiniPlayer = isMiniPlayerVisible || existingMiniWindows.contains { $0.isVisible || $0.isMiniaturized }
+    let hasOpenMiniPlayer =
+      isMiniPlayerVisible || existingMiniWindows.contains { $0.isVisible || $0.isMiniaturized }
 
     if hasOpenMiniPlayer {
       if let primary = existingMiniWindows.first {
@@ -427,7 +431,7 @@ final class AppModel {
       NSWindow.didMiniaturizeNotification,
       NSWindow.didDeminiaturizeNotification,
       NSWindow.didMoveNotification,
-      NSWindow.didResizeNotification
+      NSWindow.didResizeNotification,
     ]
     windowObservers = names.map { name in
       center.addObserver(forName: name, object: nil, queue: .main) { [weak self] notification in
@@ -446,7 +450,8 @@ final class AppModel {
                 self.restoreMainWindowIfNeeded()
               }
               return
-            } else if name == NSWindow.didMoveNotification || name == NSWindow.didResizeNotification {
+            } else if name == NSWindow.didMoveNotification || name == NSWindow.didResizeNotification
+            {
               self.scheduleSaveMiniPlayerFrame(for: win)
             }
           }
@@ -555,7 +560,8 @@ final class DockMenuController: NSObject, NSMenuDelegate {
       favItem.state = .off
       menu.addItem(favItem)
     } else {
-      let emptyItem = NSMenuItem(title: "  \(L10n.tr("Not Playing"))", action: nil, keyEquivalent: "")
+      let emptyItem = NSMenuItem(
+        title: "  \(L10n.tr("Not Playing"))", action: nil, keyEquivalent: "")
       emptyItem.isEnabled = false
       menu.addItem(emptyItem)
       currentTrackID = nil
@@ -782,7 +788,8 @@ struct TimbreMacApp: App {
   @State private var deletePrompt = DeleteItemPrompt()
   @State private var spacebarMonitor: Any?
   @AppStorage("miniPlayerAlwaysOnTop") private var miniPlayerAlwaysOnTop = false
-  @AppStorage("preventSystemSleepDuringPlayback") private var preventSystemSleepDuringPlayback = false
+  @AppStorage("preventSystemSleepDuringPlayback") private var preventSystemSleepDuringPlayback =
+    false
   @State private var menuUpdateTrigger = UUID()
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.openWindow) private var openWindow
@@ -827,7 +834,8 @@ struct TimbreMacApp: App {
         .task {
           appDelegate.appModel = model
           PlaybackNotificationManager.shared.configure(appModel: model)
-          model.player.onTrackChangedNotification = { [weak library = model.library] track, isPlaying in
+          model.player.onTrackChangedNotification = {
+            [weak library = model.library] track, isPlaying in
             guard let library else { return }
             PlaybackNotificationManager.shared.notifyTrackChanged(
               track: track,

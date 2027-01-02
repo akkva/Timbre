@@ -965,27 +965,27 @@ private struct SongRowView: View, Equatable {
           .font(.title3)
           .foregroundStyle(isSelected ? accentColor : Color.secondary)
       }
-        TrackRow(
-          track: track,
-          subtitle: subtitle,
-          albumColumnText: albumColumnText,
-          albumColumnWidth: albumColumnWidth,
-          genreColumnText: genreColumnText,
-          genreColumnWidth: genreColumnWidth,
-          yearColumnText: yearColumnText,
-          yearColumnWidth: yearColumnWidth,
-          playCountColumnText: playCountColumnText,
-          playCountColumnWidth: playCountColumnWidth,
-          trailingAccessory: !isSelecting && (isFavourite || isHovered)
-            ? AnyView(favouriteButton)
-            : nil,
-          onArtistTap: isSelecting ? nil : onArtistTap,
-          onAlbumTap: isSelecting ? nil : onAlbumTap,
-          onArtworkTap: isSelecting ? nil : onArtworkTap,
-          isRowHovered: isHovered,
-          showsHoverPlayButton: !isSelecting && isAvailable,
-          cursorSyncToken: cursorSyncToken
-        )
+      TrackRow(
+        track: track,
+        subtitle: subtitle,
+        albumColumnText: albumColumnText,
+        albumColumnWidth: albumColumnWidth,
+        genreColumnText: genreColumnText,
+        genreColumnWidth: genreColumnWidth,
+        yearColumnText: yearColumnText,
+        yearColumnWidth: yearColumnWidth,
+        playCountColumnText: playCountColumnText,
+        playCountColumnWidth: playCountColumnWidth,
+        trailingAccessory: !isSelecting && (isFavourite || isHovered)
+          ? AnyView(favouriteButton)
+          : nil,
+        onArtistTap: isSelecting ? nil : onArtistTap,
+        onAlbumTap: isSelecting ? nil : onAlbumTap,
+        onArtworkTap: isSelecting ? nil : onArtworkTap,
+        isRowHovered: isHovered,
+        showsHoverPlayButton: !isSelecting && isAvailable,
+        cursorSyncToken: cursorSyncToken
+      )
     }
     .padding(rowInsets)
     .frame(maxWidth: .infinity, alignment: .leading)

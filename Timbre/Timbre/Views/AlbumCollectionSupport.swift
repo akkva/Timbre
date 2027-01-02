@@ -8,7 +8,9 @@ struct BatchDeleteRequest: Identifiable {
 
 @MainActor
 enum AlbumBatchActions {
-  static func orderedTrackIDs(for albumIDs: Set<String>, in albums: [LibraryStore.Album]) -> [String] {
+  static func orderedTrackIDs(for albumIDs: Set<String>, in albums: [LibraryStore.Album])
+    -> [String]
+  {
     guard !albumIDs.isEmpty else { return [] }
     var seen = Set<String>()
     var result: [String] = []
@@ -393,7 +395,8 @@ struct AlbumCollectionContainer<ExtraMenu: View>: View {
 
   private func rebuildFilteredCache() {
     let q = trimmedQuery
-    let next = q.isEmpty
+    let next =
+      q.isEmpty
       ? cachedSortedAlbums
       : cachedSortedAlbums.filter { album in
         album.title.localizedCaseInsensitiveContains(q)
@@ -445,7 +448,8 @@ struct AlbumCollectionContainer<ExtraMenu: View>: View {
       )
 
     var transaction = Transaction()
-    transaction.animation = shouldAnimate ? TimbreMotion.gridReflow(reduceMotion: reduceMotion) : nil
+    transaction.animation =
+      shouldAnimate ? TimbreMotion.gridReflow(reduceMotion: reduceMotion) : nil
     withTransaction(transaction) {
       availableWidth = newWidth
     }
@@ -571,9 +575,11 @@ struct AlbumCollectionContainer<ExtraMenu: View>: View {
 
   var body: some View {
     let validSelected = isSelecting ? selectedAlbumIDs.intersection(cachedSelectableIDSet) : []
-    let allSelected = !cachedSelectableIDs.isEmpty && validSelected.count == cachedSelectableIDs.count
+    let allSelected =
+      !cachedSelectableIDs.isEmpty && validSelected.count == cachedSelectableIDs.count
     let selectedOrderedTrackIDs =
-      isSelecting ? AlbumBatchActions.orderedTrackIDs(for: validSelected, in: cachedFilteredAlbums) : []
+      isSelecting
+      ? AlbumBatchActions.orderedTrackIDs(for: validSelected, in: cachedFilteredAlbums) : []
 
     ScrollView {
       VStack(spacing: 0) {
@@ -663,13 +669,16 @@ struct AlbumCollectionContainer<ExtraMenu: View>: View {
       )
     )
     .onGeometryChange(for: CGFloat.self) { proxy in
-      StableCardGridLayout.availableContentWidth(containerWidth: proxy.size.width, horizontalPadding: 16)
+      StableCardGridLayout.availableContentWidth(
+        containerWidth: proxy.size.width, horizontalPadding: 16)
     } action: { newWidth in
       syncAvailableWidth(newWidth)
     }
     .onPreferenceChange(DetailViewActivePreferenceKey.self) { childDetailActive = $0 }
     .overlay(alignment: .bottom) {
-      if !childDetailActive && navigation.sidebarDetailPath.isEmpty && navigation.libraryPath.isEmpty {
+      if !childDetailActive && navigation.sidebarDetailPath.isEmpty
+        && navigation.libraryPath.isEmpty
+      {
         BottomFadeMask(height: isSelecting ? 112 : 96)
           .allowsHitTesting(false)
       }
@@ -727,7 +736,8 @@ struct AlbumCollectionContainer<ExtraMenu: View>: View {
             .padding(.leading, 4)
             .frame(width: searchFieldWidth, height: 24)
           } else {
-            AlbumToolbarIconButton(systemImage: "magnifyingglass", title: "Search", action: expandSearch)
+            AlbumToolbarIconButton(
+              systemImage: "magnifyingglass", title: "Search", action: expandSearch)
           }
         }
       }
@@ -747,8 +757,11 @@ struct AlbumCollectionContainer<ExtraMenu: View>: View {
           if !isSearchPresented && !isSearchingLocal { isSearchExpanded = false }
         },
         onMonitorStateChange: {
-          if isSearchPresented { isSearchExpanded = true }
-          else if !isSearchingLocal { isSearchExpanded = false }
+          if isSearchPresented {
+            isSearchExpanded = true
+          } else if !isSearchingLocal {
+            isSearchExpanded = false
+          }
           installDismissMonitorIfNeeded()
         }
       )

@@ -28,11 +28,7 @@ struct UpdateSheet: View {
     }
     .frame(minWidth: 580, idealWidth: 600, minHeight: 400, idealHeight: 440)
 
-    if #available(macOS 15.0, *) {
-      sheet.presentationSizing(.fitted)
-    } else {
-      sheet
-    }
+    sheet.presentationSizing(.fitted)
   }
 
   @ViewBuilder

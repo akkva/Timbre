@@ -85,6 +85,7 @@ struct TrackRow: View {
   var playCountColumnText: String? = nil
   var playCountColumnWidth: CGFloat = 76
   var trailingAccessory: AnyView? = nil
+  var showsBuiltInPlayingIndicator: Bool = true
   var onArtistTap: (() -> Void)? = nil
   var onAlbumTap: (() -> Void)? = nil
   var onArtworkTap: (() -> Void)? = nil
@@ -110,6 +111,8 @@ struct TrackRow: View {
     let isCurrent = isHighlighted ?? (player.currentTrack?.id == track.id)
     let showPlayingAnimation = isCurrent && (isPlayingTrack ?? player.isPlaying)
     let available = isAvailable ?? library.isAvailable(track)
+    let showTrailingIndicator =
+      showsBuiltInPlayingIndicator && !inlineStatusInSubtitle && isCurrent
 
     HStack(spacing: 8) {
       if showsArtwork {
@@ -187,12 +190,8 @@ struct TrackRow: View {
               let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(activeTint)
-              if #available(macOS 14.0, *) {
-                indicator.symbolEffect(
-                  .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
-              } else {
-                indicator
-              }
+              indicator.symbolEffect(
+                .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
             }
           }
         }
@@ -248,18 +247,14 @@ struct TrackRow: View {
           .frame(width: playCountColumnWidth, alignment: .trailing)
           .layoutPriority(1)
       }
-      if !hidesDuration || trailingAccessory != nil || (!inlineStatusInSubtitle && isCurrent) {
+      if !hidesDuration || trailingAccessory != nil || showTrailingIndicator {
         HStack(spacing: 6) {
           Spacer(minLength: 0)
-          if !inlineStatusInSubtitle && isCurrent {
+          if showTrailingIndicator {
             let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
               .foregroundStyle(activeTint)
-            if #available(macOS 14.0, *) {
-              indicator.symbolEffect(
-                .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
-            } else {
-              indicator
-            }
+            indicator.symbolEffect(
+              .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
           }
           if let trailingAccessory {
             trailingAccessory
@@ -292,108 +287,108 @@ struct TrackRow: View {
     )
   }
 
-private struct HoverArtworkPlayButton: View {
-  let artworkKey: String?
-  let isPlaying: Bool
-  let showsHoverPlayButton: Bool
-  let onTap: (() -> Void)?
+  private struct HoverArtworkPlayButton: View {
+    let artworkKey: String?
+    let isPlaying: Bool
+    let showsHoverPlayButton: Bool
+    let onTap: (() -> Void)?
 
-  @State private var isArtworkHovered = false
+    @State private var isArtworkHovered = false
 
-  var body: some View {
-    let shape = RoundedRectangle(cornerRadius: 4.4, style: .continuous)
-    let content = ArtworkView(artworkKey: artworkKey, size: 44)
-      .frame(width: 44, height: 44)
-      .overlay {
-        if showsHoverPlayButton && isArtworkHovered {
-          ZStack {
-            Color.black.opacity(0.45)
-            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-              .font(.system(size: 15, weight: .semibold))
-              .foregroundStyle(.white)
+    var body: some View {
+      let shape = RoundedRectangle(cornerRadius: 4.4, style: .continuous)
+      let content = ArtworkView(artworkKey: artworkKey, size: 44)
+        .frame(width: 44, height: 44)
+        .overlay {
+          if showsHoverPlayButton && isArtworkHovered {
+            ZStack {
+              Color.black.opacity(0.45)
+              Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.white)
+            }
+            .clipShape(shape)
           }
-          .clipShape(shape)
         }
-      }
-      .contentShape(shape)
+        .contentShape(shape)
 
-    Group {
-      if let onTap, showsHoverPlayButton {
-        Button(action: onTap) {
+      Group {
+        if let onTap, showsHoverPlayButton {
+          Button(action: onTap) {
+            content
+          }
+          .buttonStyle(.plain)
+          .help(isPlaying ? L10n.tr("Pause") : L10n.tr("Play"))
+          .accessibilityLabel(isPlaying ? L10n.tr("Pause") : L10n.tr("Play"))
+        } else {
           content
         }
-        .buttonStyle(.plain)
-        .help(isPlaying ? L10n.tr("Pause") : L10n.tr("Play"))
-        .accessibilityLabel(isPlaying ? L10n.tr("Pause") : L10n.tr("Play"))
-      } else {
-        content
       }
-    }
-    .frame(width: 44, height: 44)
-    .onHover { hovering in
-      guard showsHoverPlayButton else {
+      .frame(width: 44, height: 44)
+      .onHover { hovering in
+        guard showsHoverPlayButton else {
+          isArtworkHovered = false
+          return
+        }
+        withAnimation(.easeOut(duration: 0.12)) {
+          isArtworkHovered = hovering
+        }
+      }
+      .onDisappear {
         isArtworkHovered = false
-        return
-      }
-      withAnimation(.easeOut(duration: 0.12)) {
-        isArtworkHovered = hovering
       }
     }
-    .onDisappear {
-      isArtworkHovered = false
-    }
-  }
-}
-
-@MainActor struct HoverLinkButton: View {
-  let label: String
-  let font: Font
-  let baseColor: Color
-  let hoverColor: Color
-  var lineLimit: Int = 1
-  var truncationMode: Text.TruncationMode = .tail
-  var fixedWidth: CGFloat? = nil
-  var alignment: Alignment = .leading
-  var syncToken: Int = 0
-  let action: () -> Void
-
-  @State private var isHovered = false
-
-  private var textOnlyLabel: some View {
-    Text(label)
-      .font(font)
-      .foregroundStyle(isHovered ? hoverColor : baseColor)
-      .lineLimit(lineLimit)
-      .truncationMode(truncationMode)
-      .fixedSize(horizontal: true, vertical: false)
   }
 
-  private var linkButton: some View {
-    let button = Button(action: action) {
-      textOnlyLabel
-        .contentShape(Rectangle())
+  @MainActor struct HoverLinkButton: View {
+    let label: String
+    let font: Font
+    let baseColor: Color
+    let hoverColor: Color
+    var lineLimit: Int = 1
+    var truncationMode: Text.TruncationMode = .tail
+    var fixedWidth: CGFloat? = nil
+    var alignment: Alignment = .leading
+    var syncToken: Int = 0
+    let action: () -> Void
+
+    @State private var isHovered = false
+
+    private var textOnlyLabel: some View {
+      Text(label)
+        .font(font)
+        .foregroundStyle(isHovered ? hoverColor : baseColor)
+        .lineLimit(lineLimit)
+        .truncationMode(truncationMode)
+        .fixedSize(horizontal: true, vertical: false)
     }
-    .buttonStyle(.plain)
-    .onHover { hovering in
-      isHovered = hovering
-    }
-    .onDisappear {
-      isHovered = false
-    }
+
+    private var linkButton: some View {
+      let button = Button(action: action) {
+        textOnlyLabel
+          .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .onHover { hovering in
+        isHovered = hovering
+      }
+      .onDisappear {
+        isHovered = false
+      }
       return AnyView(button.pointerStyle(.link))
-  }
+    }
 
-  var body: some View {
-    if let fixedWidth {
-      linkButton
-        .frame(maxWidth: fixedWidth, alignment: alignment)
-        .clipped()
-        .frame(width: fixedWidth, alignment: alignment)
-    } else {
-      linkButton
+    var body: some View {
+      if let fixedWidth {
+        linkButton
+          .frame(maxWidth: fixedWidth, alignment: alignment)
+          .clipped()
+          .frame(width: fixedWidth, alignment: alignment)
+      } else {
+        linkButton
+      }
     }
   }
-}
 }
 
 struct TrackRows: View {
@@ -945,7 +940,8 @@ struct TrackMenuItems: View {
         && (!hideArtistInGoTo || (!hideAlbumInGoTo && matchingAlbum != nil))
       return options.showsSongInfo || hasFinder || hasGoTo
     }()
-    let hasLibraryActions = options.showsAddToPlaylist || (options.showsFavourite && favouriteID != nil)
+    let hasLibraryActions =
+      options.showsAddToPlaylist || (options.showsFavourite && favouriteID != nil)
 
     if options.showsPlayNext {
       Button(L10n.tr("Play Next"), systemImage: "text.line.first.and.arrowtriangle.forward") {

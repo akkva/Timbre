@@ -424,7 +424,8 @@ private struct QueuesContentView: View {
                 let isRowActive = activeTrackIndex == index
                 let track = library.track(id)
                 let available = track.map { library.isAvailable($0) } ?? false
-                let rowNeutralActiveColor: Color? = useNeutralTint ? Color.primary.opacity(0.9) : nil
+                let rowNeutralActiveColor: Color? =
+                  useNeutralTint ? Color.primary.opacity(0.9) : nil
 
                 QueueTrackRowContainer(
                   index: index,
@@ -494,18 +495,10 @@ private struct QueuesContentView: View {
           .background(Color.clear)
 
           let trackedScroll = Group {
-            if #available(macOS 15.0, *) {
-              baseScroll.onScrollPhaseChange { _, newPhase in
-                if newPhase == .interacting || newPhase == .decelerating {
-                  beginManualScrollGrace(activeTrackID: activeTrackID, proxy: proxy)
-                }
+            baseScroll.onScrollPhaseChange { _, newPhase in
+              if newPhase == .interacting || newPhase == .decelerating {
+                beginManualScrollGrace(activeTrackID: activeTrackID, proxy: proxy)
               }
-            } else {
-              baseScroll.simultaneousGesture(
-                DragGesture(minimumDistance: 6).onChanged { _ in
-                  beginManualScrollGrace(activeTrackID: activeTrackID, proxy: proxy)
-                }
-              )
             }
           }
 
@@ -516,7 +509,8 @@ private struct QueuesContentView: View {
                 isReturnButtonVisible = false
                 scrollButtonShowTask?.cancel()
                 scrollButtonHideTask?.cancel()
-                if autoScrollToPlayingTrack, activeDragTrackID == nil, let targetID = activeTrackID {
+                if autoScrollToPlayingTrack, activeDragTrackID == nil, let targetID = activeTrackID
+                {
                   scheduleScrollToTrack(targetID, using: proxy, animated: false)
                 }
               }
@@ -546,7 +540,9 @@ private struct QueuesContentView: View {
               .zIndex(10)
             }
           }
-          .animation(TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: isReturnButtonVisible)
+          .animation(
+            TimbreMotion.viewSwitch(reduceMotion: reduceMotion), value: isReturnButtonVisible
+          )
           .onChange(of: viewed.trackIDs) { _, newIDs in
             if activeDragTrackID == nil {
               previewTrackIDs = nil
@@ -731,9 +727,9 @@ private struct QueuesContentView: View {
   }
 }
 
-private extension View {
+extension View {
   @ViewBuilder
-  func applyQueueReturnCircleGlass(accentColor: Color) -> some View {
+  fileprivate func applyQueueReturnCircleGlass(accentColor: Color) -> some View {
     if #available(macOS 26.0, *) {
       self
         .glassEffect(.regular.interactive(), in: .circle)
@@ -867,7 +863,8 @@ private struct QueueTrackRowContainer: View {
   @ViewBuilder
   private var rowContent: some View {
     if let track {
-      let artistTap: (() -> Void)? = allowsSubtitleNavigation
+      let artistTap: (() -> Void)? =
+        allowsSubtitleNavigation
         ? { navigation.navigateToArtist(track.artist) }
         : nil
 

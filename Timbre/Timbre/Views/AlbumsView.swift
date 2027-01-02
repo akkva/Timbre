@@ -724,20 +724,16 @@ struct DetailScrollOffsetModifier: ViewModifier {
   var maxTrackedOffset: CGFloat = 240
 
   func body(content: Content) -> some View {
-    if #available(macOS 15.0, *) {
-      content.onScrollGeometryChange(for: CGFloat.self) { geometry in
-        let raw = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
-        if raw >= maxTrackedOffset {
-          return maxTrackedOffset
-        }
-        return (raw * 2).rounded() / 2
-      } action: { _, newOffset in
-        if scrollOffset != newOffset {
-          scrollOffset = newOffset
-        }
+    content.onScrollGeometryChange(for: CGFloat.self) { geometry in
+      let raw = max(0, geometry.contentOffset.y + geometry.contentInsets.top)
+      if raw >= maxTrackedOffset {
+        return maxTrackedOffset
       }
-    } else {
-      content
+      return (raw * 2).rounded() / 2
+    } action: { _, newOffset in
+      if scrollOffset != newOffset {
+        scrollOffset = newOffset
+      }
     }
   }
 }
@@ -1046,16 +1042,24 @@ struct AlbumDetailView: View {
         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
           let isLastTrack: Bool = index == lastIndex
           let bottomPad: CGFloat = (isLastTrack && !showsFooterInfo) ? 16 : 0
+          let isCurrentTrack = player.currentTrack?.id == track.id
+          let isPlayingCurrentTrack = isCurrentTrack && player.isPlaying
           AlbumNarrowTrackRowView(
             trackNumber: track.trackNumber ?? (index + 1),
             track: track,
             rowInsets: Self.rowInsets,
             isSelected: selectedTrackIDs.contains(track.id),
             isSelecting: isSelecting,
+            isFavourite: library.isFavourite(track.id),
             isAvailable: library.isAvailable(track),
+            isCurrentTrack: isCurrentTrack,
+            isPlayingCurrentTrack: isPlayingCurrentTrack,
             accentColor: themeManager.accentColor,
             showDivider: !isLastTrack,
             dividerIndent: trackDividerIndent,
+            onToggleFavourite: {
+              library.toggleFavourite(track.id)
+            },
             onSelect: {
               if isSelecting {
                 if selectedTrackIDs.contains(track.id) {
@@ -1287,41 +1291,80 @@ private struct AlbumNarrowTrackRowView: View {
   let rowInsets: EdgeInsets
   let isSelected: Bool
   let isSelecting: Bool
+  let isFavourite: Bool
   let isAvailable: Bool
+  let isCurrentTrack: Bool
+  let isPlayingCurrentTrack: Bool
   let accentColor: Color
   let showDivider: Bool
   let dividerIndent: CGFloat
+  let onToggleFavourite: () -> Void
   let onSelect: () -> Void
 
   @State private var isHovered = false
 
+  private var showsPlayingIndicator: Bool {
+    isCurrentTrack || isPlayingCurrentTrack
+  }
+
+  private var showsHeartSlot: Bool {
+    isFavourite || isHovered
+  }
+
+  private var showsDisplacedIndicator: Bool {
+    showsPlayingIndicator && showsHeartSlot
+  }
+
   var body: some View {
-    Button(action: onSelect) {
-      HStack(spacing: 10) {
-        if isSelecting {
-          Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-            .font(.body)
-            .foregroundStyle(isSelected ? accentColor : Color.secondary)
+    HStack(spacing: 10) {
+      if isSelecting {
+        Button(action: onSelect) {
+          HStack(spacing: 10) {
+            Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+              .font(.body)
+              .foregroundStyle(isSelected ? accentColor : Color.secondary)
+
+            Text("\(trackNumber)")
+              .font(.subheadline.monospacedDigit())
+              .foregroundStyle(.secondary)
+              .frame(width: 24, alignment: .trailing)
+
+            TrackRow(
+              track: track,
+              isAvailable: isAvailable,
+              showsArtwork: false,
+              showsSubtitle: false
+            )
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+      } else {
+        Button(action: onSelect) {
+          HStack(spacing: 10) {
+            Text("\(trackNumber)")
+              .font(.subheadline.monospacedDigit())
+              .foregroundStyle(.secondary)
+              .frame(width: 24, alignment: .trailing)
 
-        Text("\(trackNumber)")
-          .font(.subheadline.monospacedDigit())
-          .foregroundStyle(.secondary)
-          .frame(width: 24, alignment: .trailing)
-
-        TrackRow(
-          track: track,
-          isAvailable: isAvailable,
-          showsArtwork: false,
-          showsSubtitle: false
-        )
+            TrackRow(
+              track: track,
+              isAvailable: isAvailable,
+              showsArtwork: false,
+              showsSubtitle: false,
+              trailingAccessory: AnyView(trailingHeartAndIndicatorSlot),
+              showsBuiltInPlayingIndicator: false
+            )
+          }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!isAvailable)
       }
-      .padding(rowInsets)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .contentShape(Rectangle())
     }
-    .buttonStyle(.plain)
-    .disabled(!isSelecting && !isAvailable)
+    .padding(rowInsets)
     .frame(maxWidth: .infinity, alignment: .leading)
     .background {
       if isHovered {
@@ -1336,7 +1379,7 @@ private struct AlbumNarrowTrackRowView: View {
       }
     }
     .onHover { hovering in
-      withAnimation(.easeOut(duration: 0.12)) {
+      withAnimation(.easeOut(duration: 0.16)) {
         isHovered = hovering
       }
     }
@@ -1348,6 +1391,54 @@ private struct AlbumNarrowTrackRowView: View {
         TrackMenuItems(ids: [track.id], favouriteID: track.id, hideAlbumInGoTo: true)
       }
     }
+  }
+
+  private var trailingHeartAndIndicatorSlot: some View {
+    HStack(spacing: 4) {
+      playingIndicatorView
+        .frame(width: 24, height: 24)
+        .opacity(showsDisplacedIndicator ? 1 : 0)
+        .offset(x: showsDisplacedIndicator ? 0 : 28)
+        .accessibilityHidden(!showsDisplacedIndicator)
+
+      ZStack {
+        playingIndicatorView
+          .opacity((showsPlayingIndicator && !showsHeartSlot) ? 1 : 0)
+          .accessibilityHidden(!(showsPlayingIndicator && !showsHeartSlot))
+
+        favouriteButton
+          .opacity(showsHeartSlot ? 1 : 0)
+          .allowsHitTesting(showsHeartSlot)
+          .accessibilityHidden(!showsHeartSlot)
+      }
+      .frame(width: 24, height: 24)
+    }
+    .animation(.easeOut(duration: 0.16), value: showsDisplacedIndicator)
+    .animation(.easeOut(duration: 0.16), value: showsHeartSlot)
+  }
+
+  private var playingIndicatorView: some View {
+    Image(systemName: isPlayingCurrentTrack ? "waveform" : "pause.fill")
+      .font(.system(size: 11, weight: .semibold))
+      .foregroundStyle(accentColor)
+      .symbolEffect(.variableColor.iterative, isActive: isPlayingCurrentTrack)
+      .frame(width: 24, height: 24)
+      .accessibilityHidden(true)
+  }
+
+  private var favouriteButton: some View {
+    Button(action: onToggleFavourite) {
+      Image(systemName: isFavourite ? "heart.fill" : "heart")
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(isFavourite ? accentColor : .secondary)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help(isFavourite ? L10n.tr("Remove from Favourites") : L10n.tr("Add to Favourites"))
+    .accessibilityLabel(
+      isFavourite ? L10n.tr("Remove from Favourites") : L10n.tr("Add to Favourites")
+    )
   }
 }
 

@@ -436,7 +436,8 @@ private struct DesktopSyllableCanvasLineView: View {
 
   @State private var measuredHeight: CGFloat = 0
 
-  @AppStorage(SyllableAnimationStyle.storageKey) private var syllableStyleRaw = SyllableAnimationStyle.standard.rawValue
+  @AppStorage(SyllableAnimationStyle.storageKey) private var syllableStyleRaw =
+    SyllableAnimationStyle.standard.rawValue
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
   var body: some View {
@@ -466,7 +467,8 @@ private struct DesktopSyllableCanvasLineView: View {
 
       for (idx, syl) in syllables.enumerated() {
         let resolved = context.resolve(Text(syl.text).font(font))
-        let tokSize = resolved.measure(in: CGSize(width: usableWidth, height: .greatestFiniteMagnitude))
+        let tokSize = resolved.measure(
+          in: CGSize(width: usableWidth, height: .greatestFiniteMagnitude))
         let progress = syllableProgress(at: idx, in: syllables, smooth: isBouncing)
 
         if !rowTokens.isEmpty && (rowWidth + tokSize.width) > usableWidth {
@@ -491,7 +493,9 @@ private struct DesktopSyllableCanvasLineView: View {
         }
       }
 
-      func appendRow(_ tokens: [(index: Int, text: String, size: CGSize, progress: Double)], width: CGFloat) {
+      func appendRow(
+        _ tokens: [(index: Int, text: String, size: CGSize, progress: Double)], width: CGFloat
+      ) {
         let yTop = placed.last?.rect.maxY ?? 0
         let y = (placed.isEmpty ? 2 : yTop + lineSpacing)
         let rowHeight = tokens.map(\.size.height).max() ?? fontSize
@@ -506,7 +510,9 @@ private struct DesktopSyllableCanvasLineView: View {
           }
         }()
         for t in tokens {
-          let rect = CGRect(x: x, y: y + (rowHeight - t.size.height) / 2, width: t.size.width, height: t.size.height)
+          let rect = CGRect(
+            x: x, y: y + (rowHeight - t.size.height) / 2, width: t.size.width, height: t.size.height
+          )
           placed.append(PlacedToken(index: t.index, text: t.text, rect: rect, progress: t.progress))
           x += t.size.width
         }
@@ -523,8 +529,11 @@ private struct DesktopSyllableCanvasLineView: View {
 
         if isBouncing && !reduceMotion && isActiveSyllable {
           var bounceCtx = context
-          bounceCtx.addFilter(.shadow(color: resolvedAccent.opacity(0.32 * sin(clampedP * .pi)), radius: 6, x: 0, y: 0))
-          let bounceText = bounceCtx.resolve(Text(token.text).font(font).foregroundColor(resolvedAccent))
+          bounceCtx.addFilter(
+            .shadow(
+              color: resolvedAccent.opacity(0.32 * sin(clampedP * .pi)), radius: 6, x: 0, y: 0))
+          let bounceText = bounceCtx.resolve(
+            Text(token.text).font(font).foregroundColor(resolvedAccent))
           bounceCtx.draw(bounceText, at: drawCenter, anchor: .center)
         }
 
@@ -539,7 +548,8 @@ private struct DesktopSyllableCanvasLineView: View {
           )
           var activeCtx = context
           activeCtx.clip(to: Path(clipRect))
-          let resolvedActive = context.resolve(Text(token.text).font(font).foregroundColor(activeColor))
+          let resolvedActive = context.resolve(
+            Text(token.text).font(font).foregroundColor(activeColor))
           activeCtx.draw(resolvedActive, at: drawCenter, anchor: .center)
         }
       }
@@ -554,19 +564,21 @@ private struct DesktopSyllableCanvasLineView: View {
 
   private func resolvedDisplayColor(_ color: Color) -> Color {
     #if canImport(AppKit)
-    let nsColor = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(color)
-    return Color(
-      red: Double(nsColor.redComponent),
-      green: Double(nsColor.greenComponent),
-      blue: Double(nsColor.blueComponent),
-      opacity: Double(nsColor.alphaComponent)
-    )
+      let nsColor = NSColor(color).usingColorSpace(.sRGB) ?? NSColor(color)
+      return Color(
+        red: Double(nsColor.redComponent),
+        green: Double(nsColor.greenComponent),
+        blue: Double(nsColor.blueComponent),
+        opacity: Double(nsColor.alphaComponent)
+      )
     #else
-    return color
+      return color
     #endif
   }
 
-  private func syllableProgress(at index: Int, in syllables: [LyricSyllable], smooth: Bool = false) -> Double {
+  private func syllableProgress(at index: Int, in syllables: [LyricSyllable], smooth: Bool = false)
+    -> Double
+  {
     let syl = syllables[index]
     let start = syl.start
     let nextStart = index + 1 < syllables.count ? syllables[index + 1].start : nil

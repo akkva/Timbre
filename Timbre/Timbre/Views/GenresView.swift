@@ -66,18 +66,22 @@ private enum GenreSorter {
         return isDescending ? (rawCmp == .orderedDescending) : (rawCmp == .orderedAscending)
       case .albumCount:
         if lhs.albumCount != rhs.albumCount {
-          return isDescending ? (lhs.albumCount > rhs.albumCount) : (lhs.albumCount < rhs.albumCount)
+          return isDescending
+            ? (lhs.albumCount > rhs.albumCount) : (lhs.albumCount < rhs.albumCount)
         }
         if lhs.trackCount != rhs.trackCount {
-          return isDescending ? (lhs.trackCount > rhs.trackCount) : (lhs.trackCount < rhs.trackCount)
+          return isDescending
+            ? (lhs.trackCount > rhs.trackCount) : (lhs.trackCount < rhs.trackCount)
         }
         return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
       case .songCount:
         if lhs.trackCount != rhs.trackCount {
-          return isDescending ? (lhs.trackCount > rhs.trackCount) : (lhs.trackCount < rhs.trackCount)
+          return isDescending
+            ? (lhs.trackCount > rhs.trackCount) : (lhs.trackCount < rhs.trackCount)
         }
         if lhs.albumCount != rhs.albumCount {
-          return isDescending ? (lhs.albumCount > rhs.albumCount) : (lhs.albumCount < rhs.albumCount)
+          return isDescending
+            ? (lhs.albumCount > rhs.albumCount) : (lhs.albumCount < rhs.albumCount)
         }
         return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
       }
@@ -94,7 +98,8 @@ private enum GenreArtworkPresets {
   static let unifiedSymbol = "tag"
 
   static func resolvedSpec(for genre: String, accentColor: Color) -> GenreAccentSpec {
-    let normalized = genre
+    let normalized =
+      genre
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
       .lowercased()
@@ -499,7 +504,8 @@ struct GenresView: View {
       for part in parts {
         let genre = part.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !genre.isEmpty else { continue }
-        let key = genre.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let key = genre.folding(
+          options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         if canonicalNameByKey[key] == nil {
           canonicalNameByKey[key] = genre
         }
@@ -1109,7 +1115,8 @@ private struct GenreDetailSnapshot: Equatable {
       trackIDs: [],
       totalDuration: 0,
       artworkKey: nil,
-      metadataText: "\(L10n.albumCount(albumCount)) · \(L10n.songCount(trackCount)) · \(formatTime(0))"
+      metadataText:
+        "\(L10n.albumCount(albumCount)) · \(L10n.songCount(trackCount)) · \(formatTime(0))"
     )
   }
 }
@@ -1153,6 +1160,7 @@ private struct GenreHoverLinkButton: View {
 }
 
 private struct GenreTrackRowView: View {
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let track: Track
   let subtitle: String
   let isAlbumLink: Bool
@@ -1200,9 +1208,7 @@ private struct GenreTrackRowView: View {
           }
         }
         Spacer(minLength: 8)
-        if isFavourite || isHovered {
-          favouriteButton
-        }
+        playingAndFavouriteSlot
         Text(formatTime(track.duration))
           .font(.subheadline.monospacedDigit())
           .foregroundStyle(isCurrentTrack ? accentColor : .secondary)
@@ -1282,6 +1288,47 @@ private struct GenreTrackRowView: View {
     }
   }
 
+  private var playingAndFavouriteSlot: some View {
+    let showsHeartSlot = isFavourite || isHovered
+    let showsDisplacedIndicator = isCurrentTrack && showsHeartSlot
+
+    return HStack(spacing: 4) {
+      playingIndicatorView
+        .frame(width: 24, height: 24)
+        .opacity(showsDisplacedIndicator ? 1 : 0)
+        .offset(x: showsDisplacedIndicator ? 0 : 28)
+        .accessibilityHidden(!showsDisplacedIndicator)
+
+      ZStack {
+        playingIndicatorView
+          .opacity((isCurrentTrack && !showsHeartSlot) ? 1 : 0)
+          .accessibilityHidden(!(isCurrentTrack && !showsHeartSlot))
+
+        favouriteButton
+          .opacity(showsHeartSlot ? 1 : 0)
+          .allowsHitTesting(showsHeartSlot)
+          .accessibilityHidden(!showsHeartSlot)
+      }
+      .frame(width: 24, height: 24)
+    }
+    .animation(.easeOut(duration: 0.16), value: showsDisplacedIndicator)
+    .animation(.easeOut(duration: 0.16), value: showsHeartSlot)
+  }
+
+  private var playingIndicatorView: some View {
+    let indicator = Image(systemName: isPlayingCurrentTrack ? "waveform" : "pause.fill")
+      .font(.system(size: 11, weight: .semibold))
+      .foregroundStyle(accentColor)
+    return Group {
+      indicator.symbolEffect(
+        .variableColor.iterative,
+        isActive: isPlayingCurrentTrack && !reduceMotion
+      )
+    }
+    .frame(width: 24, height: 24)
+    .accessibilityHidden(true)
+  }
+
   private var favouriteButton: some View {
     Button(action: onToggleFavourite) {
       Image(systemName: isFavourite ? "heart.fill" : "heart")
@@ -1332,7 +1379,8 @@ struct GenreDetailView: View {
   }
 
   private func buildSnapshot() -> GenreDetailSnapshot {
-    let target = genre.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+    let target = genre.folding(
+      options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
     let unknownGenreLabel = L10n.tr("Unknown Genre")
     let settings = library.genreSplitSettings
     let tracks = library.tracks.filter { track in
@@ -1373,17 +1421,23 @@ struct GenreDetailView: View {
     )
   }
 
-  private func openAlbum(titled title: String, fallbackArtist: String? = nil, in albums: [LibraryStore.Album]) {
+  private func openAlbum(
+    titled title: String, fallbackArtist: String? = nil, in albums: [LibraryStore.Album]
+  ) {
     let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
     if let matched = albums.first(where: {
       $0.title.compare(trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-    }) ?? library.albums.first(where: {
-      $0.title.compare(trimmed, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-    }) {
+    })
+      ?? library.albums.first(where: {
+        $0.title.compare(trimmed, options: [.caseInsensitive, .diacriticInsensitive])
+          == .orderedSame
+      })
+    {
       selectedAlbum = matched
       return
     }
-    if let artist = fallbackArtist?.trimmingCharacters(in: .whitespacesAndNewlines), !artist.isEmpty {
+    if let artist = fallbackArtist?.trimmingCharacters(in: .whitespacesAndNewlines), !artist.isEmpty
+    {
       selectedArtist = artist
     }
   }
@@ -1449,8 +1503,10 @@ struct GenreDetailView: View {
       ? max(scrollOffset, tabSwitchCollapseOffset ?? (stickyThreshold + 130))
       : scrollOffset
     let detailCollapse = GenreDetailHeaderCollapse.progress(scrollOffset: effectiveCollapseOffset)
-    let showStickyHeader = (scrollOffset > (stickyThreshold + 12) && canStaySticky) || isTabLockedSticky
-    let heroOpacity: Double = showStickyHeader ? 0 : Double(max(0, min(1, 1 - detailCollapse * 1.35)))
+    let showStickyHeader =
+      (scrollOffset > (stickyThreshold + 12) && canStaySticky) || isTabLockedSticky
+    let heroOpacity: Double =
+      showStickyHeader ? 0 : Double(max(0, min(1, 1 - detailCollapse * 1.35)))
 
     ZStack(alignment: .top) {
       HeroHeaderBackdrop(
@@ -1546,7 +1602,9 @@ struct GenreDetailView: View {
     .onChange(of: library.genreSplitSettings) { _, _ in
       refreshSnapshotIfNeeded()
     }
-    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: {
+    .onGeometryChange(for: CGFloat.self) {
+      $0.safeAreaInsets.top
+    } action: {
       topSafeAreaInset = $0
     }
     .navigationTitle(L10n.tr(genre))
@@ -1622,97 +1680,99 @@ struct GenreDetailView: View {
           .listRowInsets(EdgeInsets())
           .listRowBackground(Color.clear)
 
-      if selectedTab == .albums && !albums.isEmpty {
-        let usesFixedCardSize = StableCardGridLayout.usesFixedCardSize(
-          availableWidth: availableWidth,
-          compactMinimumWidth: StableCardGridLayout.albums.compactMinimumWidth
-        )
-        let gridColumns = StableCardGridLayout.albums.columns(
-          forAvailableWidth: availableWidth,
-          usesFixedSize: usesFixedCardSize
-        )
-        let colCount = max(1, gridColumns.count)
-        let cardWidth: CGFloat? =
-          usesFixedCardSize
-          ? StableCardGridLayout.albums.resolvedCardWidth(forAvailableWidth: availableWidth)
-          : nil
-        let albumRows = stride(from: 0, to: albums.count, by: colCount).map { start in
-          Array(albums[start..<min(start + colCount, albums.count)])
-        }
-
-        ForEach(Array(albumRows.enumerated()), id: \.offset) { rowIndex, rowAlbums in
-          HStack(alignment: .top, spacing: 20) {
-            ForEach(rowAlbums) { album in
-              GenreAlbumGridCard(
-                album: album,
-                cardWidth: cardWidth,
-                cursorSyncToken: cursorSyncToken,
-                onSelectAlbum: { selectedAlbum = $0 },
-                onSelectArtist: { artist in openArtist(named: artist) }
-              )
-            }
-            if rowAlbums.count < colCount {
-              ForEach(0..<(colCount - rowAlbums.count), id: \.self) { _ in
-                Color.clear
-                  .frame(maxWidth: cardWidth ?? .infinity)
-              }
-            }
-          }
-          .padding(.horizontal, Self.rowInsets.leading)
-          .padding(.top, rowIndex == 0 ? 4 : 10)
-          .padding(.bottom, rowIndex == albumRows.count - 1 ? 16 : 10)
-          .listRowSeparator(.hidden)
-          .listRowInsets(EdgeInsets())
-          .listRowBackground(Color.clear)
-        }
-      } else {
-        ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
-          let albumTitle = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
-          let artistName = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
-          let fallbackArtist = artistName.isEmpty ? L10n.tr("Unknown Artist") : artistName
-          let subtitleText = albumTitle.isEmpty ? fallbackArtist : L10n.displayAlbum(albumTitle)
-          let isFavourite = library.isFavourite(track.id)
-          let isCurrentTrack = player.currentTrack?.id == track.id
-          let isPlayingCurrentTrack = isCurrentTrack && player.isPlaying
-
-          GenreTrackRowView(
-            track: track,
-            subtitle: subtitleText,
-            isAlbumLink: !albumTitle.isEmpty,
-            rowInsets: Self.rowInsets,
-            isFavourite: isFavourite,
-            isAvailable: library.isAvailable(track),
-            isCurrentTrack: isCurrentTrack,
-            isPlayingCurrentTrack: isPlayingCurrentTrack,
-            cursorSyncToken: cursorSyncToken,
-            accentColor: themeManager.accentColor,
-            showDivider: index < tracks.count - 1,
-            onToggleFavourite: {
-              library.toggleFavourite(track.id)
-            },
-            onAlbumTap: {
-              openAlbum(titled: albumTitle, fallbackArtist: fallbackArtist, in: albums)
-            },
-            onArtworkTap: {
-              if isCurrentTrack {
-                player.togglePlayPause()
-              } else {
-                player.playInNamedQueue(trackIDs, name: queueName, startAt: index)
-              }
-            }
+        if selectedTab == .albums && !albums.isEmpty {
+          let usesFixedCardSize = StableCardGridLayout.usesFixedCardSize(
+            availableWidth: availableWidth,
+            compactMinimumWidth: StableCardGridLayout.albums.compactMinimumWidth
           )
-          .listRowSeparator(.hidden)
-          .listRowInsets(Self.fullBleedRowInsets)
-          .listRowBackground(Color.clear)
+          let gridColumns = StableCardGridLayout.albums.columns(
+            forAvailableWidth: availableWidth,
+            usesFixedSize: usesFixedCardSize
+          )
+          let colCount = max(1, gridColumns.count)
+          let cardWidth: CGFloat? =
+            usesFixedCardSize
+            ? StableCardGridLayout.albums.resolvedCardWidth(forAvailableWidth: availableWidth)
+            : nil
+          let albumRows = stride(from: 0, to: albums.count, by: colCount).map { start in
+            Array(albums[start..<min(start + colCount, albums.count)])
+          }
+
+          ForEach(Array(albumRows.enumerated()), id: \.offset) { rowIndex, rowAlbums in
+            HStack(alignment: .top, spacing: 20) {
+              ForEach(rowAlbums) { album in
+                GenreAlbumGridCard(
+                  album: album,
+                  cardWidth: cardWidth,
+                  cursorSyncToken: cursorSyncToken,
+                  onSelectAlbum: { selectedAlbum = $0 },
+                  onSelectArtist: { artist in openArtist(named: artist) }
+                )
+              }
+              if rowAlbums.count < colCount {
+                ForEach(0..<(colCount - rowAlbums.count), id: \.self) { _ in
+                  Color.clear
+                    .frame(maxWidth: cardWidth ?? .infinity)
+                }
+              }
+            }
+            .padding(.horizontal, Self.rowInsets.leading)
+            .padding(.top, rowIndex == 0 ? 4 : 10)
+            .padding(.bottom, rowIndex == albumRows.count - 1 ? 16 : 10)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+          }
+        } else {
+          ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+            let albumTitle = track.album.trimmingCharacters(in: .whitespacesAndNewlines)
+            let artistName = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+            let fallbackArtist = artistName.isEmpty ? L10n.tr("Unknown Artist") : artistName
+            let subtitleText = albumTitle.isEmpty ? fallbackArtist : L10n.displayAlbum(albumTitle)
+            let isFavourite = library.isFavourite(track.id)
+            let isCurrentTrack = player.currentTrack?.id == track.id
+            let isPlayingCurrentTrack = isCurrentTrack && player.isPlaying
+
+            GenreTrackRowView(
+              track: track,
+              subtitle: subtitleText,
+              isAlbumLink: !albumTitle.isEmpty,
+              rowInsets: Self.rowInsets,
+              isFavourite: isFavourite,
+              isAvailable: library.isAvailable(track),
+              isCurrentTrack: isCurrentTrack,
+              isPlayingCurrentTrack: isPlayingCurrentTrack,
+              cursorSyncToken: cursorSyncToken,
+              accentColor: themeManager.accentColor,
+              showDivider: index < tracks.count - 1,
+              onToggleFavourite: {
+                library.toggleFavourite(track.id)
+              },
+              onAlbumTap: {
+                openAlbum(titled: albumTitle, fallbackArtist: fallbackArtist, in: albums)
+              },
+              onArtworkTap: {
+                if isCurrentTrack {
+                  player.togglePlayPause()
+                } else {
+                  player.playInNamedQueue(trackIDs, name: queueName, startAt: index)
+                }
+              }
+            )
+            .listRowSeparator(.hidden)
+            .listRowInsets(Self.fullBleedRowInsets)
+            .listRowBackground(Color.clear)
+          }
         }
       }
-    }
       .onChange(of: selectedTab) { previousTab, nextTab in
         isLoadingMoreAlbums = false
         lastPaginationAlbumCount = 0
         tabScrollOffsets[previousTab] = scrollOffset
         let hasScrollSpaceForTarget = maxScrollableOffset > (stickyThreshold + stickyHeaderHeight)
-        let wasSticky = (scrollOffset > (stickyThreshold + 12) || lockedStickyWhenSwitchingTab) && hasScrollSpaceForTarget
+        let wasSticky =
+          (scrollOffset > (stickyThreshold + 12) || lockedStickyWhenSwitchingTab)
+          && hasScrollSpaceForTarget
 
         if wasSticky {
           lockedStickyWhenSwitchingTab = true
@@ -1737,38 +1797,38 @@ struct GenreDetailView: View {
           }
         }
       }
-    .listStyle(.plain)
-    .hiddenScrollBackgroundIfThemed(themeManager)
-    .scrollContentBackground(.hidden)
-    .modifier(DetailScrollOffsetModifier(scrollOffset: $scrollOffset))
-    .onChange(of: scrollOffset) { _, _ in
-      cursorSyncToken += 1
-    }
-    .onScrollGeometryChange(for: CGFloat.self) { geo in
-      max(
-        0,
-        geo.contentSize.height - geo.containerSize.height
-          + geo.contentInsets.top + geo.contentInsets.bottom
-      )
-    } action: { _, maxOffset in
-      let rounded = (maxOffset * 2).rounded() / 2
-      if maxScrollableOffset != rounded {
-        maxScrollableOffset = rounded
-        if !isRestoringTabScroll && rounded <= (stickyThreshold + stickyHeaderHeight) {
-          lockedStickyWhenSwitchingTab = false
-          tabSwitchCollapseOffset = nil
+      .listStyle(.plain)
+      .hiddenScrollBackgroundIfThemed(themeManager)
+      .scrollContentBackground(.hidden)
+      .modifier(DetailScrollOffsetModifier(scrollOffset: $scrollOffset))
+      .onChange(of: scrollOffset) { _, _ in
+        cursorSyncToken += 1
+      }
+      .onScrollGeometryChange(for: CGFloat.self) { geo in
+        max(
+          0,
+          geo.contentSize.height - geo.containerSize.height
+            + geo.contentInsets.top + geo.contentInsets.bottom
+        )
+      } action: { _, maxOffset in
+        let rounded = (maxOffset * 2).rounded() / 2
+        if maxScrollableOffset != rounded {
+          maxScrollableOffset = rounded
+          if !isRestoringTabScroll && rounded <= (stickyThreshold + stickyHeaderHeight) {
+            lockedStickyWhenSwitchingTab = false
+            tabSwitchCollapseOffset = nil
+          }
         }
       }
-    }
 
-    .onGeometryChange(for: CGFloat.self) { proxy in
-      StableCardGridLayout.availableContentWidth(
-        containerWidth: proxy.size.width,
-        horizontalPadding: Self.rowInsets.leading
-      )
-    } action: { newWidth in
-      availableWidth = newWidth
-    }
+      .onGeometryChange(for: CGFloat.self) { proxy in
+        StableCardGridLayout.availableContentWidth(
+          containerWidth: proxy.size.width,
+          horizontalPadding: Self.rowInsets.leading
+        )
+      } action: { newWidth in
+        availableWidth = newWidth
+      }
     }
   }
 

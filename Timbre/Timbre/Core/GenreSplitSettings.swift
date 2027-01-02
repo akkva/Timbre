@@ -117,14 +117,14 @@ enum TagSplitter {
 
 enum GenreSplitter {
   private static let commaVariants: [String] = [
-    ",",       // ASCII comma
-    "，",      // Fullwidth comma (U+FF0C)
-    "、",      // Ideographic comma (U+3001)
-    "､",       // Halfwidth ideographic comma (U+FF61)
-    "‚",       // Single low-9 quotation mark (U+201A)
-    "„",       // Double low-9 quotation mark (U+201E)
-    "﹐",      // Small comma (U+FE50)
-    "﹑",      // Small ideographic comma (U+FE51)
+    ",",  // ASCII comma
+    "，",  // Fullwidth comma (U+FF0C)
+    "、",  // Ideographic comma (U+3001)
+    "､",  // Halfwidth ideographic comma (U+FF61)
+    "‚",  // Single low-9 quotation mark (U+201A)
+    "„",  // Double low-9 quotation mark (U+201E)
+    "﹐",  // Small comma (U+FE50)
+    "﹑",  // Small ideographic comma (U+FE51)
   ]
 
   static func split(_ rawGenre: String, settings: GenreSplitSettings) -> [String] {
@@ -162,7 +162,9 @@ enum GenreSplitter {
         var pieces: [String] = []
         var current = ""
         for scalar in chunk.unicodeScalars {
-          if scalar.value == 0x002C || scalar.value == 0xFF0C || scalar.value == 0x3001 || scalar.value == 0xFF61 || scalar.value == 0xFE50 || scalar.value == 0xFE51 {
+          if scalar.value == 0x002C || scalar.value == 0xFF0C || scalar.value == 0x3001
+            || scalar.value == 0xFF61 || scalar.value == 0xFE50 || scalar.value == 0xFE51
+          {
             pieces.append(current)
             current = ""
           } else {
