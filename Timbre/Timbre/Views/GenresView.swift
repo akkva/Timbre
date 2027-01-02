@@ -85,85 +85,44 @@ private enum GenreSorter {
   }
 }
 
-private struct GenreGradientSpec {
-  let start: Color
-  let end: Color
+private struct GenreAccentSpec {
+  let fill: Color
+  let foreground: Color
 }
 
 private enum GenreArtworkPresets {
   static let unifiedSymbol = "tag"
 
-  static let defaultSpec = GenreGradientSpec(
-    start: Color(red: 0.36, green: 0.40, blue: 0.50),
-    end: Color(red: 0.22, green: 0.25, blue: 0.34)
-  )
-
-  private static let palette: [GenreGradientSpec] = [
-    .init(start: Color(red: 0.94, green: 0.36, blue: 0.56), end: Color(red: 0.96, green: 0.62, blue: 0.24)),
-    .init(start: Color(red: 0.12, green: 0.64, blue: 0.72), end: Color(red: 0.24, green: 0.34, blue: 0.74)),
-    .init(start: Color(red: 0.56, green: 0.24, blue: 0.76), end: Color(red: 0.90, green: 0.30, blue: 0.54)),
-    .init(start: Color(red: 0.08, green: 0.72, blue: 0.90), end: Color(red: 0.18, green: 0.38, blue: 0.88)),
-    .init(start: Color(red: 0.10, green: 0.80, blue: 0.62), end: Color(red: 0.14, green: 0.54, blue: 0.86)),
-    .init(start: Color(red: 0.92, green: 0.28, blue: 0.58), end: Color(red: 0.96, green: 0.70, blue: 0.18)),
-    .init(start: Color(red: 0.30, green: 0.56, blue: 0.90), end: Color(red: 0.36, green: 0.82, blue: 0.74)),
-    .init(start: Color(red: 0.16, green: 0.40, blue: 0.82), end: Color(red: 0.10, green: 0.16, blue: 0.32)),
-    .init(start: Color(red: 0.94, green: 0.46, blue: 0.18), end: Color(red: 0.76, green: 0.20, blue: 0.32)),
-    .init(start: Color(red: 0.94, green: 0.70, blue: 0.16), end: Color(red: 0.54, green: 0.26, blue: 0.78)),
-    .init(start: Color(red: 0.84, green: 0.56, blue: 0.22), end: Color(red: 0.46, green: 0.28, blue: 0.16)),
-    .init(start: Color(red: 0.24, green: 0.66, blue: 0.44), end: Color(red: 0.48, green: 0.34, blue: 0.20)),
-    .init(start: Color(red: 0.18, green: 0.68, blue: 0.68), end: Color(red: 0.84, green: 0.36, blue: 0.58)),
-    .init(start: Color(red: 0.36, green: 0.40, blue: 0.80), end: Color(red: 0.16, green: 0.64, blue: 0.68)),
-    .init(start: Color(red: 0.88, green: 0.22, blue: 0.52), end: Color(red: 0.22, green: 0.16, blue: 0.28)),
-    .init(start: Color(red: 0.18, green: 0.70, blue: 0.40), end: Color(red: 0.90, green: 0.74, blue: 0.18)),
-    .init(start: Color(red: 0.92, green: 0.38, blue: 0.66), end: Color(red: 0.20, green: 0.70, blue: 0.88)),
-    .init(start: Color(red: 0.22, green: 0.76, blue: 0.66), end: Color(red: 0.90, green: 0.42, blue: 0.64)),
-    .init(start: Color(red: 0.94, green: 0.48, blue: 0.20), end: Color(red: 0.24, green: 0.48, blue: 0.88)),
-    .init(start: Color(red: 0.84, green: 0.24, blue: 0.28), end: Color(red: 0.34, green: 0.36, blue: 0.44)),
-    .init(start: Color(red: 0.28, green: 0.36, blue: 0.74), end: Color(red: 0.82, green: 0.54, blue: 0.22)),
-    .init(start: Color(red: 0.58, green: 0.32, blue: 0.78), end: Color(red: 0.26, green: 0.74, blue: 0.68)),
-    .init(start: Color(red: 0.16, green: 0.62, blue: 0.84), end: Color(red: 0.12, green: 0.34, blue: 0.66)),
-    .init(start: Color(red: 0.78, green: 0.30, blue: 0.64), end: Color(red: 0.42, green: 0.18, blue: 0.48)),
-  ]
-
-  private static func normalize(_ value: String) -> String {
-    value
+  static func resolvedSpec(for genre: String, accentColor: Color) -> GenreAccentSpec {
+    let normalized = genre
       .trimmingCharacters(in: .whitespacesAndNewlines)
       .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
       .lowercased()
-  }
 
-  private static func stableIndex(for normalized: String, count: Int) -> Int {
-    guard count > 0 else { return 0 }
-    var hash: UInt64 = 14695981039346656037
-    for byte in normalized.utf8 {
-      hash ^= UInt64(byte)
-      hash &*= 1099511628211
+    if normalized.isEmpty {
+      return GenreAccentSpec(
+        fill: Color.primary.opacity(0.08),
+        foreground: .secondary
+      )
     }
-    return Int(hash % UInt64(count))
-  }
 
-  static func resolvedSpec(for genre: String) -> GenreGradientSpec {
-    let normalized = normalize(genre)
-    guard !normalized.isEmpty else { return defaultSpec }
-    let idx = stableIndex(for: normalized, count: palette.count)
-    return palette[idx]
+    return GenreAccentSpec(
+      fill: accentColor.opacity(0.16),
+      foreground: accentColor
+    )
   }
 }
-private struct GenreFlatGradientView: View {
-  let spec: GenreGradientSpec
+
+private struct GenreFlatAccentView: View {
+  let spec: GenreAccentSpec
   let iconSize: CGFloat
 
   var body: some View {
     ZStack {
-      LinearGradient(
-        colors: [spec.start, spec.end],
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-      )
+      spec.fill
       Image(systemName: GenreArtworkPresets.unifiedSymbol)
         .font(.system(size: max(14, iconSize * 0.34), weight: .semibold))
-        .foregroundStyle(Color.white.opacity(0.92))
-        .shadow(color: Color.black.opacity(0.16), radius: 4, y: 2)
+        .foregroundStyle(spec.foreground)
     }
   }
 }
@@ -174,24 +133,23 @@ private struct GenreArtworkBadge: View {
   var size: CGFloat = 44
   var cornerRadius: CGFloat = 8
 
-  var body: some View {
-    let spec = GenreArtworkPresets.resolvedSpec(for: genre)
+  @Environment(\.themeManager) private var themeManager
 
-    GenreFlatGradientView(spec: spec, iconSize: size)
+  var body: some View {
+    let spec = GenreArtworkPresets.resolvedSpec(for: genre, accentColor: themeManager.accentColor)
+
+    GenreFlatAccentView(spec: spec, iconSize: size)
       .frame(width: size, height: size)
       .clipShape(Circle())
-      .overlay {
-        Circle()
-          .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.5)
-      }
   }
 }
+
 private struct GenreLayoutToggleButton: View {
   @Binding var displayMode: LibraryDisplayMode
   let animation: Animation?
 
   private var title: String {
-    displayMode == .rows ? L10n.tr("Display as Grid") : L10n.tr("Display as List")
+    displayMode == .rows ? L10n.tr("Show as Columns") : L10n.tr("Show as Rows")
   }
 
   var body: some View {
@@ -1351,7 +1309,10 @@ struct GenreDetailView: View {
     ZStack(alignment: .top) {
       HeroHeaderBackdrop(
         artworkKey: nil,
-        fallbackColor: GenreArtworkPresets.resolvedSpec(for: genre).start,
+        fallbackColor: GenreArtworkPresets.resolvedSpec(
+          for: genre,
+          accentColor: themeManager.accentColor
+        ).fill,
         height: backdropHeight
       )
       .opacity(
