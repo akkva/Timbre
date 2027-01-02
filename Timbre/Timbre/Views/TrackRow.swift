@@ -198,76 +198,78 @@ struct TrackRow: View {
       }
       .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
       .layoutPriority(1)
-      Spacer(minLength: 4)
-      if let albumColumnText {
-        if let onAlbumTap {
-          HoverLinkButton(
-            label: albumColumnText,
-            font: .body,
-            baseColor: isCurrent ? activeTint : .primary,
-            hoverColor: activeTint,
-            lineLimit: 1,
-            truncationMode: .tail,
-            fixedWidth: albumColumnWidth,
-            alignment: .leading,
-            syncToken: cursorSyncToken,
-            action: onAlbumTap
-          )
-          .layoutPriority(1)
-        } else {
-          Text(albumColumnText)
+      Spacer(minLength: 12)
+      HStack(spacing: 16) {
+        if let albumColumnText {
+          if let onAlbumTap {
+            HoverLinkButton(
+              label: albumColumnText,
+              font: .body,
+              baseColor: isCurrent ? activeTint : .primary,
+              hoverColor: activeTint,
+              lineLimit: 1,
+              truncationMode: .tail,
+              fixedWidth: albumColumnWidth,
+              alignment: .leading,
+              syncToken: cursorSyncToken,
+              action: onAlbumTap
+            )
+            .layoutPriority(1)
+          } else {
+            Text(albumColumnText)
+              .foregroundStyle(isCurrent ? activeTint : .primary)
+              .lineLimit(1)
+              .truncationMode(.tail)
+              .frame(width: albumColumnWidth, alignment: .leading)
+              .layoutPriority(1)
+          }
+        }
+        if let genreColumnText {
+          Text(genreColumnText)
             .foregroundStyle(isCurrent ? activeTint : .primary)
             .lineLimit(1)
             .truncationMode(.tail)
-            .frame(width: albumColumnWidth, alignment: .leading)
+            .frame(width: genreColumnWidth, alignment: .leading)
             .layoutPriority(1)
         }
-      }
-      if let genreColumnText {
-        Text(genreColumnText)
-          .foregroundStyle(isCurrent ? activeTint : .primary)
-          .lineLimit(1)
-          .truncationMode(.tail)
-          .frame(width: genreColumnWidth, alignment: .leading)
-          .layoutPriority(1)
-      }
-      if let yearColumnText {
-        Text(yearColumnText)
-          .font(.body.monospacedDigit())
-          .foregroundStyle(isCurrent ? activeTint : .primary)
-          .lineLimit(1)
-          .frame(width: yearColumnWidth, alignment: .leading)
-          .layoutPriority(1)
-      }
-      if let playCountColumnText {
-        Text(playCountColumnText)
-          .font(.body.monospacedDigit())
-          .foregroundStyle(isCurrent ? activeTint : .primary)
-          .lineLimit(1)
-          .frame(width: playCountColumnWidth, alignment: .trailing)
-          .layoutPriority(1)
-      }
-      if !hidesDuration || trailingAccessory != nil || showTrailingIndicator {
-        HStack(spacing: 6) {
-          Spacer(minLength: 0)
-          if showTrailingIndicator {
-            let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
-              .foregroundStyle(activeTint)
-            indicator.symbolEffect(
-              .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
-          }
-          if let trailingAccessory {
-            trailingAccessory
-          }
-          if !hidesDuration {
-            Text(formatTime(track.duration))
-              .font(.subheadline.monospacedDigit())
-              .foregroundStyle(isCurrent ? activeTint : .secondary)
-              .lineLimit(1)
-              .fixedSize(horizontal: true, vertical: false)
-          }
+        if let yearColumnText {
+          Text(yearColumnText)
+            .font(.body.monospacedDigit())
+            .foregroundStyle(isCurrent ? activeTint : .primary)
+            .lineLimit(1)
+            .frame(width: yearColumnWidth, alignment: .leading)
+            .layoutPriority(1)
         }
-        .frame(width: albumColumnText != nil ? 96 : nil, alignment: .trailing)
+        if let playCountColumnText {
+          Text(playCountColumnText)
+            .font(.body.monospacedDigit())
+            .foregroundStyle(isCurrent ? activeTint : .primary)
+            .lineLimit(1)
+            .frame(width: playCountColumnWidth, alignment: .trailing)
+            .layoutPriority(1)
+        }
+        if !hidesDuration || trailingAccessory != nil || showTrailingIndicator {
+          HStack(spacing: 6) {
+            Spacer(minLength: 0)
+            if showTrailingIndicator {
+              let indicator = Image(systemName: showPlayingAnimation ? "waveform" : "pause.fill")
+                .foregroundStyle(activeTint)
+              indicator.symbolEffect(
+                .variableColor.iterative, isActive: showPlayingAnimation && !reduceMotion)
+            }
+            if let trailingAccessory {
+              trailingAccessory
+            }
+            if !hidesDuration {
+              Text(formatTime(track.duration))
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(isCurrent ? activeTint : .secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+          }
+          .frame(width: albumColumnText != nil ? 96 : nil, alignment: .trailing)
+        }
       }
     }
     .contentShape(Rectangle())
@@ -360,11 +362,12 @@ struct TrackRow: View {
         .foregroundStyle(isHovered ? hoverColor : baseColor)
         .lineLimit(lineLimit)
         .truncationMode(truncationMode)
-        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: fixedWidth == nil ? nil : .infinity, alignment: alignment)
+        .fixedSize(horizontal: fixedWidth == nil, vertical: false)
     }
 
     private var linkButton: some View {
-      let button = Button(action: action) {
+      Button(action: action) {
         textOnlyLabel
           .contentShape(Rectangle())
       }
@@ -375,14 +378,12 @@ struct TrackRow: View {
       .onDisappear {
         isHovered = false
       }
-      return AnyView(button.pointerStyle(.link))
+      .pointerStyle(.link)
     }
 
     var body: some View {
       if let fixedWidth {
         linkButton
-          .frame(maxWidth: fixedWidth, alignment: alignment)
-          .clipped()
           .frame(width: fixedWidth, alignment: alignment)
       } else {
         linkButton
