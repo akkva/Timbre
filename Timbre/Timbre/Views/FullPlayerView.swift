@@ -986,7 +986,7 @@ private struct PlayerPage: View {
                 .transition(artworkTransition)
             }
             .frame(width: side, height: side)
-            .shadow(color: .black.opacity(isTransitioning ? 0.18 : 0.36), radius: isTransitioning ? 12 : 24, x: 0, y: isTransitioning ? 6 : 14)
+            .shadow(color: .black.opacity(0.36), radius: 24, x: 0, y: 14)
             .scaleEffect(reduceMotion ? 1.0 : (player.isPlaying ? 1.0 : 0.80))
             .animation(
               isTransitioning || reduceMotion

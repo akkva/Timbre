@@ -38,6 +38,8 @@ struct SettingsView: View {
     false
   @AppStorage("preventSystemSleepDuringPlayback") private var preventSystemSleepDuringPlayback =
     false
+  @AppStorage(NowPlayingTransitionStyle.storageKey) private var nowPlayingTransitionRaw =
+    NowPlayingTransitionStyle.crossfade.rawValue
 
   @State private var draftFontSize: Double?
   @State private var isEditingFontSize = false
@@ -185,6 +187,27 @@ struct SettingsView: View {
           .monospacedDigit()
           .foregroundStyle(.secondary)
         }
+      }
+
+      AppDivider(preset: .section())
+
+      HStack {
+        Text(L10n.tr("Now Playing Transition"))
+          .font(.subheadline.weight(.medium))
+        Spacer()
+        Picker(
+          L10n.tr("Now Playing Transition"),
+          selection: Binding(
+            get: { NowPlayingTransitionStyle(rawValue: nowPlayingTransitionRaw) ?? .crossfade },
+            set: { nowPlayingTransitionRaw = $0.rawValue }
+          )
+        ) {
+          ForEach(NowPlayingTransitionStyle.allCases) { style in
+            Text(style.title).tag(style)
+          }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
       }
     }
   }

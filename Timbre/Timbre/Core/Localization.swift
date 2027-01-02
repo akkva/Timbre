@@ -468,6 +468,10 @@ enum L10n {
     "Soft Glow": "柔光掠影",
     "Hide Translation": "隐藏翻译",
     "Show Translation": "显示翻译",
+    "Now Playing Transition": "正在播放动画",
+    "Fade": "淡化",
+    "Slide": "滑动",
+    "Zoom": "缩放",
 
     "Desktop Lyrics": "桌面歌词",
     "Show Desktop Lyrics": "显示桌面歌词",

@@ -448,6 +448,27 @@ private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
   }
 }
 
+enum NowPlayingTransitionStyle: String, CaseIterable, Identifiable {
+  case crossfade
+  case slideVertical
+  case bottomZoom
+
+  static let storageKey = "nowPlayingTransitionStyle"
+
+  var id: String { rawValue }
+
+  var title: String {
+    switch self {
+    case .crossfade:
+      return L10n.tr("Fade")
+    case .slideVertical:
+      return L10n.tr("Slide")
+    case .bottomZoom:
+      return L10n.tr("Zoom")
+    }
+  }
+}
+
 struct RootView: View {
   @Environment(PlayerController.self) private var player
   @Environment(LibraryStore.self) private var library
@@ -458,6 +479,8 @@ struct RootView: View {
   @Environment(\.languageManager) private var languageManager
   @Environment(\.themeManager) private var themeManager
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  @AppStorage(NowPlayingTransitionStyle.storageKey) private var nowPlayingTransitionRaw =
+    NowPlayingTransitionStyle.crossfade.rawValue
   @State private var localShowPlayer: Bool
   @State private var isPlayerOverlayVisible: Bool
   @State private var isFullPlayerAnimatingIn: Bool
@@ -473,6 +496,9 @@ struct RootView: View {
   @State private var lastTrackedWidth: CGFloat = 0
   @State private var overlayHeight: CGFloat = 0
   @State private var transitionTravelHeight: CGFloat = 600
+  @State private var zoomContentScale: CGFloat = 1.0
+  @State private var zoomContentOffsetY: CGFloat = 0
+  @State private var zoomContentOpacity: Double = 1.0
   private let fixedLayout: AppLayout?
   private let initialShowPlayer: Bool
 
@@ -484,6 +510,43 @@ struct RootView: View {
     initialShowPlayer = showPlayer
     fixedLayout = layout
     _activeLayout = State(initialValue: layout ?? .sidebar)
+  }
+
+  private var transitionStyle: NowPlayingTransitionStyle {
+    NowPlayingTransitionStyle(rawValue: nowPlayingTransitionRaw) ?? .crossfade
+  }
+
+  private var fullPlayerContentTransition: AnyTransition {
+    if reduceMotion {
+      return .opacity
+    }
+    return .asymmetric(
+      insertion: .scale(scale: 0.94, anchor: .center)
+        .combined(with: .opacity),
+      removal: .scale(scale: 0.96, anchor: .center)
+        .combined(with: .opacity)
+    )
+  }
+
+  private var playerTransition: AnyTransition {
+    if reduceMotion {
+      return .opacity
+    }
+    switch transitionStyle {
+    case .crossfade:
+      return .opacity
+    case .slideVertical:
+      return .move(edge: .bottom)
+    case .bottomZoom:
+      return .asymmetric(
+        insertion: .scale(scale: 0.92, anchor: .bottom)
+          .combined(with: .offset(y: 28))
+          .combined(with: .opacity),
+        removal: .scale(scale: 0.95, anchor: .bottom)
+          .combined(with: .offset(y: 24))
+          .combined(with: .opacity)
+      )
+    }
   }
 
   private func setPlayerPresented(_ presented: Bool) {
@@ -511,29 +574,80 @@ struct RootView: View {
       navigation.showPlayer = presented
     }
 
+    let style = transitionStyle
     if presented {
-      let enterAnim: Animation =
-        reduceMotion
-        ? .easeOut(duration: 0.18)
-        : (TimbreMotion.playerPresentation(reduceMotion: reduceMotion)
-          ?? .spring(response: 0.28, dampingFraction: 0.92))
-      withAnimation(enterAnim) {
-        isPlayerOverlayVisible = true
-        isFullPlayerAnimatingIn = true
+      if style == .bottomZoom && !reduceMotion {
+        var prepTx = Transaction()
+        prepTx.animation = nil
+        prepTx.disablesAnimations = true
+        withTransaction(prepTx) {
+          zoomContentScale = 0.88
+          zoomContentOffsetY = 26
+          zoomContentOpacity = 0.0
+          isPlayerOverlayVisible = true
+          isFullPlayerAnimatingIn = true
+        }
+        withAnimation(.timingCurve(0.32, 0.0, 0.24, 1.0, duration: 0.22)) {
+          zoomContentScale = 1.0
+          zoomContentOffsetY = 0
+          zoomContentOpacity = 1.0
+        }
+      } else {
+        let enterAnim: Animation =
+          reduceMotion
+          ? .easeOut(duration: 0.18)
+          : (style == .slideVertical
+            ? (TimbreMotion.playerPresentation(reduceMotion: reduceMotion)
+              ?? .spring(response: 0.28, dampingFraction: 0.92))
+            : .easeInOut(duration: 0.28))
+        withAnimation(enterAnim) {
+          zoomContentScale = 1.0
+          zoomContentOffsetY = 0
+          zoomContentOpacity = 1.0
+          isPlayerOverlayVisible = true
+          isFullPlayerAnimatingIn = true
+        }
       }
     } else {
-      let exitAnim: Animation =
-        reduceMotion
-        ? .easeInOut(duration: 0.18)
-        : .timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.28)
-      withAnimation(exitAnim) {
-        isPlayerOverlayVisible = false
-        isFullPlayerAnimatingIn = false
+      if style == .bottomZoom && !reduceMotion {
+        withAnimation(.timingCurve(0.32, 0.0, 0.24, 1.0, duration: 0.22)) {
+          zoomContentScale = 0.88
+          zoomContentOffsetY = 26
+          zoomContentOpacity = 0.0
+        }
+        presentAnimationTask = Task { @MainActor in
+          try? await Task.sleep(for: .milliseconds(220))
+          guard !Task.isCancelled, generation == transitionGeneration else { return }
+          var hideTx = Transaction()
+          hideTx.animation = nil
+          hideTx.disablesAnimations = true
+          withTransaction(hideTx) {
+            isPlayerOverlayVisible = false
+            isFullPlayerAnimatingIn = false
+          }
+        }
+      } else {
+        let exitAnim: Animation =
+          reduceMotion
+          ? .easeInOut(duration: 0.18)
+          : (style == .slideVertical
+            ? .timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.28)
+            : .easeInOut(duration: 0.26))
+        withAnimation(exitAnim) {
+          zoomContentScale = 1.0
+          zoomContentOffsetY = 0
+          zoomContentOpacity = 1.0
+          isPlayerOverlayVisible = false
+          isFullPlayerAnimatingIn = false
+        }
       }
     }
 
     transitionResetTask = Task { @MainActor in
-      let resetMs: UInt64 = presented ? 360 : 330
+      let resetMs: UInt64 =
+        presented
+        ? (style == .slideVertical ? 360 : (style == .bottomZoom ? 460 : 320))
+        : (style == .slideVertical ? 330 : (style == .bottomZoom ? 260 : 300))
       try? await Task.sleep(for: .milliseconds(resetMs))
       guard !Task.isCancelled, generation == transitionGeneration else { return }
       var resetTx = Transaction()
@@ -647,30 +761,37 @@ struct RootView: View {
       }
 
       if isInWindowPlayerActive {
-        let playerTransition: AnyTransition =
-          reduceMotion
-          ? .opacity
-          : .move(edge: .bottom)
+        let isZoomMode = transitionStyle == .bottomZoom && !reduceMotion
+        ZStack {
+          if !isZoomMode {
+            Color(red: 0.10, green: 0.08, blue: 0.14)
+              .ignoresSafeArea()
+              .transition(.opacity)
+          }
 
-        fullPlayerView(isTransitioning: isPlayerTransitionActive) {
-          dismissInWindowPlayer()
+          fullPlayerView(isTransitioning: isPlayerTransitionActive) {
+            dismissInWindowPlayer()
+          }
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .ignoresSafeArea()
+          .overlay(alignment: .bottomTrailing) {
+            if fixedLayout == .sidebar || activeLayout == .sidebar {
+              RootSidePaneCapsuleHost(
+                isTransitioning: isPlayerTransitionActive,
+                onClose: { dismissInWindowPlayer() }
+              )
+              .padding(.trailing, 24)
+              .padding(.bottom, 24)
+              .ignoresSafeArea(.container, edges: .bottom)
+            }
+          }
+          .scaleEffect(isZoomMode ? zoomContentScale : 1.0, anchor: .bottom)
+          .offset(y: isZoomMode ? zoomContentOffsetY : 0)
+          .opacity(isZoomMode ? zoomContentOpacity : 1.0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 0.10, green: 0.08, blue: 0.14))
-        .ignoresSafeArea()
-        .overlay(alignment: .bottomTrailing) {
-          if fixedLayout == .sidebar || activeLayout == .sidebar {
-            RootSidePaneCapsuleHost(
-              isTransitioning: isPlayerTransitionActive,
-              onClose: { dismissInWindowPlayer() }
-            )
-            .padding(.trailing, 24)
-            .padding(.bottom, 24)
-            .ignoresSafeArea(.container, edges: .bottom)
-          }
-        }
         .clipped()
-        .transition(playerTransition)
+        .transition(isZoomMode ? .identity : playerTransition)
         .allowsHitTesting(localShowPlayer)
         .zIndex(2)
       }
@@ -731,6 +852,9 @@ struct RootView: View {
           localShowPlayer = true
           isPlayerOverlayVisible = true
           isFullPlayerAnimatingIn = true
+          zoomContentScale = 1.0
+          zoomContentOffsetY = 0
+          zoomContentOpacity = 1.0
           navigation.showPlayer = true
         }
       }
