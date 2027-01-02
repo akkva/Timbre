@@ -469,6 +469,8 @@ struct ReorderableTrackRow: View {
   var neutralActiveColor: Color? = nil
   let onTap: () -> Void
   var onArtworkTap: (() -> Void)? = nil
+  var onArtistTap: (() -> Void)? = nil
+  var onAlbumTap: (() -> Void)? = nil
   let onMove: (Int, Int) -> Void
   var onHoverMove: ((Int) -> Void)? = nil
   var onDragStart: ((String) -> Void)? = nil
@@ -518,6 +520,8 @@ struct ReorderableTrackRow: View {
           isAvailable: isAvailable,
           useNeutralTint: useNeutralTint,
           neutralActiveColor: neutralActiveColor,
+          onArtistTap: isSelecting ? nil : onArtistTap,
+          onAlbumTap: isSelecting ? nil : onAlbumTap,
           onArtworkTap: isSelecting ? nil : onArtworkTap,
           showsHoverPlayButton: !isSelecting && onArtworkTap != nil && isAvailable,
           hidesDuration: isFullPlayerInspector,

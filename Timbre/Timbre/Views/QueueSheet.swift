@@ -126,6 +126,7 @@ struct QueuesView: View {
   var usesNeutralAccent: Bool = false
   var autoScrollToPlayingTrack: Bool = true
   var showsToolbarActions: Bool = true
+  var allowsSubtitleNavigation: Bool = true
   var rowContextMenuOptions: QueueRowContextMenuOptions = .all
   var onDone: (() -> Void)? = nil
 
@@ -144,6 +145,7 @@ struct QueuesView: View {
         usesNeutralAccent: usesNeutralAccent,
         autoScrollToPlayingTrack: autoScrollToPlayingTrack,
         showsToolbarActions: showsToolbarActions,
+        allowsSubtitleNavigation: allowsSubtitleNavigation,
         rowContextMenuOptions: rowContextMenuOptions,
         onDone: onDone
       )
@@ -167,6 +169,7 @@ private struct QueuesContentView: View {
   var usesNeutralAccent: Bool = false
   var autoScrollToPlayingTrack: Bool = true
   var showsToolbarActions: Bool = true
+  var allowsSubtitleNavigation: Bool = true
   var rowContextMenuOptions: QueueRowContextMenuOptions = .all
   var onDone: (() -> Void)? = nil
 
@@ -437,6 +440,7 @@ private struct QueuesContentView: View {
                   neutralActiveColor: rowNeutralActiveColor,
                   chipAccentColor: chipAccentColor,
                   showsBottomDivider: index < lastIndex,
+                  allowsSubtitleNavigation: allowsSubtitleNavigation,
                   contextMenuOptions: rowContextMenuOptions,
                   rowInsets: Self.rowInsets,
                   onTap: {
@@ -780,6 +784,8 @@ private struct OptionalQueueTrackContextMenu: ViewModifier {
 }
 
 private struct QueueTrackRowContainer: View {
+  @Environment(\.appNavigation) private var navigation
+
   let index: Int
   let trackID: String
   let queueID: UUID
@@ -793,6 +799,7 @@ private struct QueueTrackRowContainer: View {
   let neutralActiveColor: Color?
   let chipAccentColor: Color?
   let showsBottomDivider: Bool
+  var allowsSubtitleNavigation: Bool = true
   var contextMenuOptions: QueueRowContextMenuOptions = .all
   let rowInsets: EdgeInsets
   let onTap: () -> Void
@@ -860,6 +867,10 @@ private struct QueueTrackRowContainer: View {
   @ViewBuilder
   private var rowContent: some View {
     if let track {
+      let artistTap: (() -> Void)? = allowsSubtitleNavigation
+        ? { navigation.navigateToArtist(track.artist) }
+        : nil
+
       ReorderableTrackRow(
         track: track,
         index: index,
@@ -871,6 +882,7 @@ private struct QueueTrackRowContainer: View {
         neutralActiveColor: neutralActiveColor,
         onTap: onTap,
         onArtworkTap: onArtworkTap ?? onTap,
+        onArtistTap: artistTap,
         onMove: onMove,
         onHoverMove: onHoverMove,
         onDragStart: onDragStart,

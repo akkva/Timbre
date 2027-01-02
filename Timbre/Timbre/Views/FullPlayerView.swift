@@ -543,7 +543,8 @@ struct FullPlayerView: View {
           embeddedInInspector: true,
           isFullPlayerInspector: true,
           autoScrollToPlayingTrack: isQueue,
-          showsToolbarActions: false
+          showsToolbarActions: false,
+          allowsSubtitleNavigation: false
         )
         .padding(.leading, 32)
         .padding(.trailing, 80)

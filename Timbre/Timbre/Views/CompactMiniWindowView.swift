@@ -1260,6 +1260,7 @@ struct CompactMiniWindowView: View {
           embeddedInInspector: true,
           usesNeutralAccent: true,
           showsToolbarActions: false,
+          allowsSubtitleNavigation: false,
           rowContextMenuOptions: .compactMiniPlayer,
           onDone: onDone
         )
