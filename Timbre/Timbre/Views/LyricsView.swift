@@ -84,6 +84,7 @@ extension Notification.Name {
 struct LyricsView: View {
   var embedded = false
   var isOverlay = false
+  var isTransitioning = false
   var showsOptionsMenu = true
   var allowsHoverTranslationToggle: Bool? = nil
   var onDone: (() -> Void)?
@@ -277,7 +278,8 @@ struct LyricsView: View {
   }
 
   private func slideInTranslationButton() {
-    guard supportsSidebarHoverTranslationToggle,
+    guard !isTransitioning,
+      supportsSidebarHoverTranslationToggle,
       !isTranslationCooldownActive,
       let lyrics,
       hasTranslation(in: lyrics)
@@ -307,7 +309,7 @@ struct LyricsView: View {
       try? await Task.sleep(for: .milliseconds(1200))
       guard !Task.isCancelled else { return }
       isTranslationCooldownActive = false
-      if isPointerInsideLyrics {
+      if isPointerInsideLyrics && !isTransitioning {
         slideInTranslationButton()
       }
     }
@@ -368,7 +370,9 @@ struct LyricsView: View {
 
   private var translationFloatingButton: some View {
     let hasTrans = lyrics.map(hasTranslation(in:)) ?? false
-    let shouldShow = supportsSidebarHoverTranslationToggle && hasTrans && isTranslationButtonVisible
+    let shouldShow =
+      !isTransitioning && supportsSidebarHoverTranslationToggle && hasTrans
+      && isTranslationButtonVisible
 
     return SlidingTranslationButtonHost(
       isVisible: shouldShow,
@@ -434,7 +438,7 @@ struct LyricsView: View {
     .clipped()
     .onHover { hovering in
       isPointerInsideLyrics = hovering
-      if hovering {
+      if hovering && !isTransitioning {
         slideInTranslationButton()
       } else {
         slideOutTranslationButton()
@@ -443,6 +447,13 @@ struct LyricsView: View {
     .onChange(of: supportsSidebarHoverTranslationToggle) { _, supported in
       if !supported {
         slideOutTranslationButton()
+      }
+    }
+    .onChange(of: isTransitioning) { _, transitioning in
+      if transitioning {
+        slideOutTranslationButton()
+      } else if isPointerInsideLyrics {
+        slideInTranslationButton()
       }
     }
     .onChange(of: loadKey) { _, _ in
@@ -667,6 +678,7 @@ struct LyricsView: View {
       lyrics: displayLyrics,
       currentTime: player?.currentTime ?? 0,
       isPlaying: player?.isPlaying ?? false,
+      isTransitioning: isTransitioning,
       showTranslation: showTranslation,
       onlyCurrentLineTranslation: onlyCurrentLineTranslation,
       dimNonHighlightedLines: dimNonHighlightedLines,
@@ -889,6 +901,7 @@ private struct TimedLyricsScrollView: View {
   let lyrics: Lyrics
   let currentTime: TimeInterval
   let isPlaying: Bool
+  let isTransitioning: Bool
   let showTranslation: Bool
   let onlyCurrentLineTranslation: Bool
   let dimNonHighlightedLines: Bool
@@ -944,7 +957,8 @@ private struct TimedLyricsScrollView: View {
       ZStack(alignment: .bottom) {
         scrollContent(proxy: proxy)
           .onChange(of: activeGroupIndex) { _, new in
-            guard let new, !isManualScrolling, displayGroups.indices.contains(new) else { return }
+            guard !isTransitioning, let new, !isManualScrolling, displayGroups.indices.contains(new)
+            else { return }
             withAnimation(scrollAnimation) {
               proxy.scrollTo(displayGroups[new].id, anchor: .center)
             }
@@ -993,7 +1007,7 @@ private struct TimedLyricsScrollView: View {
   }
 
   private var scrollAnimation: Animation? {
-    guard !reduceMotion else { return nil }
+    guard !reduceMotion && !isTransitioning else { return nil }
     switch animationStyle {
     case .default:
       return .easeInOut(duration: 0.35)
@@ -1062,6 +1076,7 @@ private struct TimedLyricsScrollView: View {
               nextLineStart: group.nextLineStart,
               currentTime: isCurrent ? currentTime : 0,
               isPlaying: isCurrent && isPlaying,
+              isTransitioning: isTransitioning,
               isCurrent: isCurrent,
               dimNonHighlightedLines: dimNonHighlightedLines,
               fontSize: fontSize,
@@ -1102,15 +1117,15 @@ private struct TimedLyricsScrollView: View {
               }
             }
           }
-          .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: isCurrent)
+          .animation(
+            (reduceMotion || isTransitioning) ? nil : .easeInOut(duration: 0.2), value: isCurrent)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: frameAlignment)
           .opacity(lineOpacity)
           .scaleEffect(isSyllableCurrent ? 1.0 : lineScale, anchor: scaleAnchor)
-          .compositingGroup()
           .contentShape(Rectangle())
           .animation(
-            (reduceMotion || isSyllableCurrent) ? nil : scrollAnimation,
+            (reduceMotion || isTransitioning || isSyllableCurrent) ? nil : scrollAnimation,
             value: activeGroupIndex
           )
           .onTapGesture {
@@ -1146,7 +1161,7 @@ private struct TimedLyricsScrollView: View {
     .background(Color.clear)
 
     baseScroll.onScrollPhaseChange { _, newPhase in
-      if newPhase == .interacting || newPhase == .decelerating {
+      if !isTransitioning && (newPhase == .interacting || newPhase == .decelerating) {
         beginManualScrollGrace(proxy: proxy)
       }
     }
@@ -1188,6 +1203,7 @@ private struct LyricLineRowView: View {
   let nextLineStart: TimeInterval?
   let currentTime: TimeInterval
   let isPlaying: Bool
+  let isTransitioning: Bool
   let isCurrent: Bool
   let dimNonHighlightedLines: Bool
   let fontSize: CGFloat
@@ -1213,6 +1229,7 @@ private struct LyricLineRowView: View {
         nextLineStart: nextLineStart,
         targetTime: currentTime,
         isPlaying: isPlaying,
+        isTransitioning: isTransitioning,
         fontSize: fontSize,
         alignment: horizontalAlignment,
         accentColor: accentColor,
@@ -1233,6 +1250,7 @@ private struct SmoothSyllableLineView: View {
   let nextLineStart: TimeInterval?
   let targetTime: TimeInterval
   let isPlaying: Bool
+  let isTransitioning: Bool
   let fontSize: CGFloat
   let alignment: HorizontalAlignment
   let accentColor: Color
@@ -1244,7 +1262,7 @@ private struct SmoothSyllableLineView: View {
   @State private var lineEnteredDate: Date?
 
   var body: some View {
-    TimelineView(.animation(paused: !isPlaying)) { context in
+    TimelineView(.animation(paused: !isPlaying || isTransitioning)) { context in
       let effectiveTime = computeEffectiveTime(now: context.date)
       let entranceProgress = computeEntranceProgress(now: context.date)
       SyllableCanvasLineView(
@@ -1252,6 +1270,7 @@ private struct SmoothSyllableLineView: View {
         nextLineStart: nextLineStart,
         currentTime: effectiveTime,
         entranceProgress: entranceProgress,
+        isTransitioning: isTransitioning,
         fontSize: fontSize,
         alignment: alignment,
         accentColor: accentColor,
@@ -1280,7 +1299,9 @@ private struct SmoothSyllableLineView: View {
   }
 
   private func computeEntranceProgress(now: Date) -> Double {
-    guard syllableStyle != .standard, !reduceMotion, let entered = lineEnteredDate else {
+    guard syllableStyle != .standard, !reduceMotion, !isTransitioning,
+      let entered = lineEnteredDate
+    else {
       return 1.0
     }
     let elapsed = max(0, now.timeIntervalSince(entered))
@@ -1289,7 +1310,7 @@ private struct SmoothSyllableLineView: View {
   }
 
   private func computeEffectiveTime(now: Date) -> TimeInterval {
-    guard isPlaying else { return targetTime }
+    guard isPlaying && !isTransitioning else { return targetTime }
     let base = max(displayTime, targetTime)
     guard let anchor = lastAnchorDate else { return base }
     let dt = max(0, min(now.timeIntervalSince(anchor), 0.16))
@@ -1312,6 +1333,7 @@ private struct SyllableCanvasLineView: View {
   let nextLineStart: TimeInterval?
   let currentTime: TimeInterval
   let entranceProgress: Double
+  let isTransitioning: Bool
   let fontSize: CGFloat
   let alignment: HorizontalAlignment
   let accentColor: Color
@@ -1326,7 +1348,7 @@ private struct SyllableCanvasLineView: View {
     let syllables = line.syllables
     let isBouncing = syllableStyle == .bouncingNotes
     let isGlowPulse = syllableStyle == .glowPulse
-    let usesRichSweep = isBouncing || isGlowPulse
+    let usesRichSweep = (isBouncing || isGlowPulse) && !isTransitioning
     let clampedEntrance = min(max(entranceProgress, 0), 1)
     let lineSweepFront = computeLineSweepFront(syllables: syllables)
 
@@ -1338,9 +1360,10 @@ private struct SyllableCanvasLineView: View {
       ForEach(Array(syllables.enumerated()), id: \.offset) { idx, syl in
         let progress = syllableProgress(at: idx, in: syllables, smooth: usesRichSweep)
         let isActiveSyllable = progress > 0.001 && progress < 0.999
-        let liftY: CGFloat = (isBouncing && !reduceMotion) ? (-2.2 * sin(progress * .pi)) : 0
+        let liftY: CGFloat =
+          (isBouncing && !reduceMotion && !isTransitioning) ? (-2.2 * sin(progress * .pi)) : 0
         let glowOpacity: Double = {
-          guard !reduceMotion else { return 0 }
+          guard !reduceMotion && !isTransitioning else { return 0 }
           if isGlowPulse {
             if isActiveSyllable { return 0.52 * sin(progress * .pi) }
             if progress >= 0.999 { return 0.10 }
@@ -1365,7 +1388,7 @@ private struct SyllableCanvasLineView: View {
           glowRadius: glowRadius,
           featherWidth: featherW,
           featherEdges: usesRichSweep,
-          continuousGlowSweep: isGlowPulse && !reduceMotion,
+          continuousGlowSweep: isGlowPulse && !reduceMotion && !isTransitioning,
           lineSweepFront: lineSweepFront,
           syllableIndex: idx,
           syllableCount: syllables.count
@@ -1647,6 +1670,7 @@ private struct SyllableFlowLayout: Layout {
     return rows
   }
 }
+
 extension View {
   @ViewBuilder
   fileprivate func applySyncLyricsCircleGlass(accentColor: Color) -> some View {

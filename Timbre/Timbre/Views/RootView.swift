@@ -371,11 +371,11 @@ private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
             ToolbarItemsVisibilityController.setItemsHidden(false, in: hostWindow)
           }
           hostWindow = window
-          scheduleWindowChromeSync(delayMs: 0)
+          syncChrome(overlayVisible: overlayVisible, transitionActive: transitionActive, delayMs: 0)
         }
       }
       .onAppear {
-        scheduleWindowChromeSync(delayMs: 0)
+        syncChrome(overlayVisible: overlayVisible, transitionActive: transitionActive, delayMs: 0)
       }
       .onDisappear {
         pendingSyncTask?.cancel()
@@ -386,50 +386,63 @@ private struct ForceHideTitlebarSeparatorModifier: ViewModifier {
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification))
     { note in
       if let window = note.object as? NSWindow, hostWindow == nil || window === hostWindow {
-        scheduleWindowChromeSync(delayMs: 0)
+        syncChrome(overlayVisible: overlayVisible, transitionActive: transitionActive, delayMs: 0)
       }
     }
       .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification))
     { note in
       if let window = note.object as? NSWindow, hostWindow == nil || window === hostWindow {
-        scheduleWindowChromeSync(delayMs: 0)
+        syncChrome(overlayVisible: overlayVisible, transitionActive: transitionActive, delayMs: 0)
       }
     }
-      .onChange(of: overlayVisible) { _, _ in
-        scheduleWindowChromeSync(delayMs: 0)
+      .onChange(of: overlayVisible) { _, isVisible in
+        let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+        if isVisible {
+          TitlebarSeparatorHider.hideSeparators(in: target)
+          ToolbarItemsVisibilityController.setItemsHidden(true, in: target)
+          syncChrome(overlayVisible: true, transitionActive: transitionActive, delayMs: 320)
+        } else {
+          syncChrome(overlayVisible: false, transitionActive: transitionActive, delayMs: 260)
+        }
       }
       .onChange(of: transitionActive) { _, isActive in
-        scheduleWindowChromeSync(delayMs: 0)
         if !isActive {
           let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+          syncChrome(overlayVisible: overlayVisible, transitionActive: false, delayMs: 0)
           TitlebarSeparatorHider.refreshSplitCursorRects(in: target)
         }
       }
   }
 
-  private func applyChrome(to window: NSWindow?) {
-    guard let window else { return }
-    TitlebarSeparatorHider.hideSeparators(in: window)
-    ToolbarItemsVisibilityController.setItemsHidden(overlayVisible, in: window)
-    FullscreenToolbarController.apply(hideToolbar: overlayVisible, in: window)
-  }
-
-  private func scheduleWindowChromeSync(delayMs: UInt64) {
+  private func syncChrome(overlayVisible: Bool, transitionActive: Bool, delayMs: UInt64) {
     pendingSyncTask?.cancel()
-    let desiredOverlay = overlayVisible
-    let desiredTransition = transitionActive
-    pendingSyncTask = Task { @MainActor in
-      if delayMs > 0 {
-        try? await Task.sleep(for: .milliseconds(delayMs))
-        guard !Task.isCancelled else { return }
-      }
-      let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
-      guard let target else { return }
+    let target = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+    guard let target else { return }
+
+    if delayMs == 0 {
       TitlebarSeparatorHider.hideSeparators(in: target)
-      ToolbarItemsVisibilityController.setItemsHidden(desiredOverlay, in: target)
-      FullscreenToolbarController.apply(hideToolbar: desiredOverlay, in: target)
-      if !desiredTransition {
+      if overlayVisible {
+        ToolbarItemsVisibilityController.setItemsHidden(true, in: target)
+      } else if !transitionActive {
+        ToolbarItemsVisibilityController.setItemsHidden(false, in: target)
+      }
+      FullscreenToolbarController.apply(hideToolbar: overlayVisible, in: target)
+      if !transitionActive {
         TitlebarSeparatorHider.refreshSplitCursorRects(in: target)
+      }
+      return
+    }
+
+    pendingSyncTask = Task { @MainActor in
+      try? await Task.sleep(for: .milliseconds(delayMs))
+      guard !Task.isCancelled else { return }
+      let latestTarget = hostWindow ?? NSApp.keyWindow ?? NSApp.mainWindow
+      guard let latestTarget else { return }
+      TitlebarSeparatorHider.hideSeparators(in: latestTarget)
+      ToolbarItemsVisibilityController.setItemsHidden(overlayVisible, in: latestTarget)
+      FullscreenToolbarController.apply(hideToolbar: overlayVisible, in: latestTarget)
+      if !transitionActive {
+        TitlebarSeparatorHider.refreshSplitCursorRects(in: latestTarget)
       }
     }
   }
@@ -502,7 +515,8 @@ struct RootView: View {
       let enterAnim: Animation =
         reduceMotion
         ? .easeOut(duration: 0.18)
-        : .spring(response: 0.34, dampingFraction: 0.98, blendDuration: 0.04)
+        : (TimbreMotion.playerPresentation(reduceMotion: reduceMotion)
+          ?? .spring(response: 0.28, dampingFraction: 0.92))
       withAnimation(enterAnim) {
         isPlayerOverlayVisible = true
         isFullPlayerAnimatingIn = true
@@ -511,7 +525,7 @@ struct RootView: View {
       let exitAnim: Animation =
         reduceMotion
         ? .easeInOut(duration: 0.18)
-        : .timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.32)
+        : .timingCurve(0.32, 0.0, 0.22, 1.0, duration: 0.28)
       withAnimation(exitAnim) {
         isPlayerOverlayVisible = false
         isFullPlayerAnimatingIn = false
@@ -519,7 +533,7 @@ struct RootView: View {
     }
 
     transitionResetTask = Task { @MainActor in
-      let resetMs: UInt64 = presented ? 420 : 380
+      let resetMs: UInt64 = presented ? 360 : 330
       try? await Task.sleep(for: .milliseconds(resetMs))
       guard !Task.isCancelled, generation == transitionGeneration else { return }
       var resetTx = Transaction()
@@ -533,7 +547,22 @@ struct RootView: View {
     }
   }
 
+  private func prewarmCurrentArtworkBackdrop() {
+    guard let key = player.currentTrack?.artworkKey else { return }
+    if PlayerPaletteCache.cachedBlurredBackdropOnly(forKey: key) != nil,
+      PlayerPaletteCache.cachedPaletteOnly(forKey: key) != nil
+    {
+      return
+    }
+    let artworkStore = library.artwork
+    Task.detached(priority: .utility) {
+      let img = await MainActor.run { artworkStore.image(forKey: key) }
+      PlayerPaletteCache.prewarm(forKey: key, artwork: img, radius: 28)
+    }
+  }
+
   private func presentInWindowPlayer() {
+    prewarmCurrentArtworkBackdrop()
     setPlayerPresented(true)
   }
 
@@ -623,7 +652,7 @@ struct RootView: View {
           ? .opacity
           : .move(edge: .bottom)
 
-        fullPlayerView {
+        fullPlayerView(isTransitioning: isPlayerTransitionActive) {
           dismissInWindowPlayer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -691,7 +720,7 @@ struct RootView: View {
       TitlebarSeparatorHider.refreshSplitCursorRects(in: NSApp.keyWindow ?? NSApp.mainWindow)
     }
     .sheet(isPresented: playerShown(when: !inWindowPlayer)) {
-      fullPlayerView()
+      fullPlayerView(isTransitioning: false)
         .modifier(RootPlayerSheetPresentationModifier())
     }
     .applyTheme(themeManager)
@@ -706,9 +735,13 @@ struct RootView: View {
         }
       }
     }
+    .onChange(of: player.currentTrack?.artworkKey) { _, _ in
+      prewarmCurrentArtworkBackdrop()
+    }
     .onChange(of: navigation.showPlayer) { _, newValue in
       if newValue {
         showCompactLyrics = false
+        prewarmCurrentArtworkBackdrop()
       }
       if newValue != localShowPlayer {
         setPlayerPresented(newValue)
@@ -818,16 +851,19 @@ struct RootView: View {
     )
   }
 
-  private func fullPlayerView(onClose: (() -> Void)? = nil) -> some View {
+  private func fullPlayerView(isTransitioning: Bool, onClose: (() -> Void)? = nil) -> some View {
     let artworkKey = player.currentTrack?.artworkKey
     let initialArtwork: NSImage? = artworkKey.flatMap { key in
-      library.artwork.image(forKey: key)
+      PlayerPaletteCache.cachedBlurredBackdropOnly(forKey: key)
+        ?? library.artwork.cachedImageOnly(forKey: key)
     }
-    let initialPalette = PlayerPaletteCache.palette(forKey: artworkKey, artwork: initialArtwork)
+    let initialPalette = PlayerPaletteCache.cachedPaletteOnly(forKey: artworkKey) ?? .fallback
 
     return FullPlayerView(
       initialArtwork: initialArtwork,
+      initialArtworkKey: artworkKey,
       initialPalette: initialPalette,
+      isTransitioning: isTransitioning,
       onClose: onClose
     )
     .environment(player)

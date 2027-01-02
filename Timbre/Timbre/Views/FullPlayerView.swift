@@ -166,6 +166,26 @@ enum PlayerPaletteCache {
     return c
   }()
 
+  nonisolated static func cachedPaletteOnly(forKey key: String?) -> PlayerExtractedPalette? {
+    guard let key else { return nil }
+    lock.lock()
+    defer { lock.unlock() }
+    return paletteCache.object(forKey: key as NSString)?.palette
+  }
+
+  nonisolated static func cachedBlurredBackdropOnly(forKey key: String?) -> NSImage? {
+    guard let key else { return nil }
+    lock.lock()
+    defer { lock.unlock() }
+    return blurredBackdropCache.object(forKey: key as NSString)
+  }
+
+  nonisolated static func prewarm(forKey key: String?, artwork: NSImage?, radius: CGFloat = 28) {
+    guard let key, let artwork else { return }
+    _ = palette(forKey: key, artwork: artwork)
+    _ = blurredBackdropImage(forKey: key, artwork: artwork, radius: radius)
+  }
+
   nonisolated static func blurredBackdropImage(
     forKey key: String?, artwork: NSImage?, radius: CGFloat = 28
   ) -> NSImage? {
@@ -340,7 +360,6 @@ struct FullPlayerView: View {
   var body: some View {
     GeometryReader { proxy in
       let twoColumn = proxy.size.width >= Self.twoColumnWidth
-      let bottomInset = proxy.safeAreaInsets.bottom
       ZStack {
         if twoColumn {
           HStack(spacing: 0) {
@@ -392,6 +411,7 @@ struct FullPlayerView: View {
           if showLyricsOverlay {
             LyricsView(
               isOverlay: true,
+              isTransitioning: isTransitioning,
               onDone: {
                 withAnimation(.easeInOut(duration: 0.2)) {
                   showLyricsOverlay = false
@@ -523,48 +543,53 @@ struct FullPlayerView: View {
   private func sideColumn(onClose: (() -> Void)?) -> some View {
     let isLyrics = sidePane == .lyrics
     let isQueue = sidePane == .queue
-    let fixedCapsuleBottom: CGFloat = 24
 
     return ZStack(alignment: .bottomTrailing) {
       ZStack {
-        LyricsView(embedded: true, allowsHoverTranslationToggle: true)
-          .environment(\.isFullPlayerLyrics, true)
-          .padding(.leading, 32)
-          .padding(.trailing, 80)
-          .padding(.top, 60)
-          .padding(.bottom, 60)
-          .background(Color.clear)
-          .opacity(isLyrics ? 1 : 0)
-          .offset(x: reduceMotion ? 0 : (isLyrics ? 0 : -TimbreMotion.peerSlideOffset))
-          .allowsHitTesting(isLyrics)
-          .accessibilityHidden(!isLyrics)
-
-        QueuesView(
-          embeddedInInspector: true,
-          isFullPlayerInspector: true,
-          autoScrollToPlayingTrack: isQueue,
-          showsToolbarActions: false,
-          allowsSubtitleNavigation: false
+        LyricsView(
+          embedded: true,
+          isTransitioning: isTransitioning,
+          allowsHoverTranslationToggle: true
         )
+        .environment(\.isFullPlayerLyrics, true)
         .padding(.leading, 32)
         .padding(.trailing, 80)
         .padding(.top, 60)
         .padding(.bottom, 60)
-        .modifier(InlineNavTitleDisplayModifier())
-        .scrollContentBackground(.hidden)
         .background(Color.clear)
-        .background {
-          TransparentNavigationContainerApplier(
-            isEnabled: true,
-            refreshTrigger: sidePane
+        .opacity(isLyrics ? 1 : 0)
+        .offset(x: reduceMotion ? 0 : (isLyrics ? 0 : -TimbreMotion.peerSlideOffset))
+        .allowsHitTesting(isLyrics)
+        .accessibilityHidden(!isLyrics)
+
+        if isQueue || !isTransitioning {
+          QueuesView(
+            embeddedInInspector: true,
+            isFullPlayerInspector: true,
+            autoScrollToPlayingTrack: isQueue && !isTransitioning,
+            showsToolbarActions: false,
+            allowsSubtitleNavigation: false
           )
-          .allowsHitTesting(false)
+          .padding(.leading, 32)
+          .padding(.trailing, 80)
+          .padding(.top, 60)
+          .padding(.bottom, 60)
+          .modifier(InlineNavTitleDisplayModifier())
+          .scrollContentBackground(.hidden)
+          .background(Color.clear)
+          .background {
+            TransparentNavigationContainerApplier(
+              isEnabled: !isTransitioning,
+              refreshTrigger: sidePane
+            )
+            .allowsHitTesting(false)
+          }
+          .background(Color.clear)
+          .opacity(isQueue ? 1 : 0)
+          .offset(x: reduceMotion ? 0 : (isQueue ? 0 : TimbreMotion.peerSlideOffset))
+          .allowsHitTesting(isQueue)
+          .accessibilityHidden(!isQueue)
         }
-        .background(Color.clear)
-        .opacity(isQueue ? 1 : 0)
-        .offset(x: reduceMotion ? 0 : (isQueue ? 0 : TimbreMotion.peerSlideOffset))
-        .allowsHitTesting(isQueue)
-        .accessibilityHidden(!isQueue)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color.clear)
@@ -576,8 +601,6 @@ struct FullPlayerView: View {
       isTransitioning ? nil : TimbreMotion.viewSwitch(reduceMotion: reduceMotion),
       value: sidePane
     )
-    .onDisappear {
-    }
   }
 }
 
@@ -963,8 +986,7 @@ private struct PlayerPage: View {
                 .transition(artworkTransition)
             }
             .frame(width: side, height: side)
-            .shadow(color: .black.opacity(0.36), radius: 24, x: 0, y: 14)
-            .compositingGroup()
+            .shadow(color: .black.opacity(isTransitioning ? 0.18 : 0.36), radius: isTransitioning ? 12 : 24, x: 0, y: isTransitioning ? 6 : 14)
             .scaleEffect(reduceMotion ? 1.0 : (player.isPlaying ? 1.0 : 0.80))
             .animation(
               isTransitioning || reduceMotion
@@ -1023,7 +1045,7 @@ private struct PlayerPage: View {
                     speed: 32,
                     pauseDuration: 1.8,
                     spacing: 36,
-                    isPaused: !player.isPlaying,
+                    isPaused: !player.isPlaying || isTransitioning,
                     resetKey: track.id,
                     syncGroup: "full-player-track-info",
                     syncOrder: 0
@@ -1042,7 +1064,7 @@ private struct PlayerPage: View {
                     speed: 32,
                     pauseDuration: 1.8,
                     spacing: 36,
-                    isPaused: !player.isPlaying,
+                    isPaused: !player.isPlaying || isTransitioning,
                     resetKey: track.id,
                     syncGroup: "full-player-track-info",
                     syncOrder: 1
@@ -1394,10 +1416,8 @@ private struct ArtworkBlurredGradientBackdrop: View {
     self.isTransitioning = isTransitioning
     _palette = State(initialValue: initialPalette)
     _activeKey = State(initialValue: initialArtworkKey)
-    if let initialArtwork {
-      _backdropImage = State(
-        initialValue: PlayerPaletteCache.blurredBackdropImage(
-          forKey: initialArtworkKey, artwork: initialArtwork, radius: 28))
+    if let cached = PlayerPaletteCache.cachedBlurredBackdropOnly(forKey: initialArtworkKey) {
+      _backdropImage = State(initialValue: cached)
     } else {
       _backdropImage = State(initialValue: nil)
     }
@@ -1441,13 +1461,13 @@ private struct ArtworkBlurredGradientBackdrop: View {
       )
     }
     .animation(
-      (!reduceMotion && allowTrackPaletteCrossfade && !isTransitioning)
-        ? .easeInOut(duration: 0.35) : nil,
+      (!reduceMotion && allowTrackPaletteCrossfade)
+        ? .easeInOut(duration: 0.28) : nil,
       value: palette
     )
     .animation(
-      (!reduceMotion && allowTrackPaletteCrossfade && !isTransitioning)
-        ? .easeInOut(duration: 0.35) : nil,
+      (!reduceMotion && allowTrackPaletteCrossfade)
+        ? .easeInOut(duration: 0.28) : nil,
       value: activeKey
     )
     .background(Color(red: 0.10, green: 0.08, blue: 0.14))
@@ -1455,8 +1475,15 @@ private struct ArtworkBlurredGradientBackdrop: View {
     .clipped()
     .allowsHitTesting(false)
     .accessibilityHidden(true)
-    .task(id: "\(key ?? "")#\(isTransitioning)") {
-      if isTransitioning && backdropImage != nil && activeKey == key {
+    .task(id: key ?? "") {
+      if let key,
+        let cachedBlur = PlayerPaletteCache.cachedBlurredBackdropOnly(forKey: key),
+        let cachedPal = PlayerPaletteCache.cachedPaletteOnly(forKey: key)
+      {
+        palette = cachedPal
+        backdropImage = cachedBlur
+        activeKey = key
+        onPaletteExtracted?(cachedPal.titleTint, cachedPal.subtitleTint)
         return
       }
       await applyArtworkAsync(for: key)

@@ -12,6 +12,7 @@ final class ArtworkCache: @unchecked Sendable {
 
   private let directory: URL
   private let memory = NSCache<NSString, ArtworkPlatformImage>()
+  private let cacheLock = NSLock()
 
   init(directory: URL) {
     self.directory = directory
@@ -36,10 +37,18 @@ final class ArtworkCache: @unchecked Sendable {
     return key
   }
 
+  func cachedImageOnly(forKey key: String) -> ArtworkPlatformImage? {
+    cacheLock.lock()
+    defer { cacheLock.unlock() }
+    return memory.object(forKey: key as NSString)
+  }
+
   func image(forKey key: String) -> ArtworkPlatformImage? {
-    if let cached = memory.object(forKey: key as NSString) { return cached }
+    if let cached = cachedImageOnly(forKey: key) { return cached }
     guard let image = NSImage(contentsOfFile: fileURL(key).path) else { return nil }
+    cacheLock.lock()
     memory.setObject(image, forKey: key as NSString)
+    cacheLock.unlock()
     return image
   }
 
@@ -59,30 +68,16 @@ final class ArtworkCache: @unchecked Sendable {
       (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil))
       ?? []
     for file in files where !keys.contains(file.deletingPathExtension().lastPathComponent) {
+      cacheLock.lock()
       memory.removeObject(forKey: file.deletingPathExtension().lastPathComponent as NSString)
+      cacheLock.unlock()
       try? FileManager.default.removeItem(at: file)
     }
   }
 
   private func downscaledJPEGData(from data: Data, maxDimension: CGFloat, quality: CGFloat) -> Data?
   {
-    guard NSImage(data: data) != nil,
-      let rep = NSBitmapImageRep(
-        bitmapDataPlanes: nil,
-        pixelsWide: 1,
-        pixelsHigh: 1,
-        bitsPerSample: 8,
-        samplesPerPixel: 4,
-        hasAlpha: true,
-        isPlanar: false,
-        colorSpaceName: .deviceRGB,
-        bytesPerRow: 0,
-        bitsPerPixel: 0
-      )
-    else {
-      return renderMacJPEGData(from: data, maxDimension: maxDimension, quality: quality)
-    }
-    _ = rep
+    guard NSImage(data: data) != nil else { return nil }
     return renderMacJPEGData(from: data, maxDimension: maxDimension, quality: quality)
   }
 
