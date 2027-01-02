@@ -158,7 +158,7 @@ private struct GenreLayoutToggleButton: View {
         displayMode = (displayMode == .rows) ? .columns : .rows
       }
     } label: {
-      Image(systemName: displayMode == .rows ? "square.grid.2x2" : "list.bullet")
+      Image(systemName: displayMode == .rows ? "list.bullet" : "square.grid.2x2")
     }
     .help(title)
     .accessibilityLabel(title)

@@ -51,11 +51,13 @@ struct StatsView: View {
   @Environment(PlayHistoryStore.self) private var history
   @Environment(LibraryStore.self) private var library
   @Environment(PlayerController.self) private var player
+  @Environment(\.appNavigation) private var navigation
   @Environment(\.themeManager) private var themeManager
   @Environment(\.colorScheme) private var colorScheme
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @AppStorage("statsSection") private var section: Section = .recent
   @AppStorage("statsCountOrder") private var order: CountOrder = .most
+
   private struct StatsSnapshot: Equatable {
     let key: String
     let tracks: [Track]
@@ -67,6 +69,7 @@ struct StatsView: View {
   }
 
   @State private var cachedSnapshot: StatsSnapshot?
+  @State private var cursorSyncToken = 0
 
   private func buildSnapshot(eligible: [Track]) -> StatsSnapshot {
     let key = "\(history.revision)|\(eligible.count)|\(section.rawValue)|\(order.rawValue)"
@@ -97,10 +100,25 @@ struct StatsView: View {
     }
   }
 
+  private func resolvedAlbum(for track: Track) -> LibraryStore.Album? {
+    if let exact = library.albums.first(where: {
+      $0.title == track.album && ($0.artist == track.albumArtist || $0.artist == track.artist)
+    }) {
+      return exact
+    }
+    if let containing = library.albums.first(where: {
+      $0.title == track.album && $0.trackIDs.contains(track.id)
+    }) {
+      return containing
+    }
+    return library.albums.first(where: { $0.title == track.album })
+  }
+
   var body: some View {
     let eligible = library.tracks
     let snapshot = buildSnapshot(eligible: eligible)
     let tracks = snapshot.tracks
+    let trackIDs = tracks.map(\.id)
     let listView = List {
       totals(neverCount: snapshot.neverPlayedCount).listRowSeparator(.hidden)
 
@@ -131,14 +149,35 @@ struct StatsView: View {
         .listRowSeparator(.hidden)
       } else {
         ForEach(Array(tracks.enumerated()), id: \.element.id) { index, track in
+          let isFavourite = library.isFavourite(track.id)
+          let isCurrentTrack = player.currentTrack?.id == track.id
+          let matchedAlbum = resolvedAlbum(for: track)
+
           StatsTrackRowView(
             track: track,
-            subtitle: caption(track),
+            subtitle: L10n.displayArtist(track.artist),
+            subtitlePrefix: captionPrefix(track),
             rowInsets: Self.rowInsets,
+            isFavourite: isFavourite,
             isAvailable: library.isAvailable(track),
+            cursorSyncToken: cursorSyncToken,
+            accentColor: themeManager.accentColor,
             showDivider: index < tracks.count - 1,
-            onSelect: {
-              player.playInNamedQueue(tracks.map(\.id), name: "Stats", startAt: index)
+            onToggleFavourite: {
+              library.toggleFavourite(track.id)
+            },
+            onArtistTap: {
+              navigation.navigateToArtist(track.artist)
+            },
+            onAlbumTap: matchedAlbum.map { album in
+              { navigation.navigateToAlbum(album) }
+            },
+            onArtworkTap: {
+              if isCurrentTrack {
+                player.togglePlayPause()
+              } else {
+                player.playInNamedQueue(trackIDs, name: "Stats", startAt: index)
+              }
             }
           )
           .listRowSeparator(.hidden)
@@ -348,15 +387,14 @@ struct StatsView: View {
     .frame(maxWidth: .infinity)
   }
 
-  private func caption(_ track: Track) -> String {
-    let count = history.count(for: track.id)
-    let plays = L10n.playCount(count)
-    let when = history.lastPlayed(for: track.id).map { L10n.formatRelativeDate($0) }
-    let artist = L10n.displayArtist(track.artist)
+  private func captionPrefix(_ track: Track) -> String? {
     switch section {
-    case .recent, .stale: return [when, artist].compactMap { $0 }.joined(separator: " · ")
-    case .counts: return "\(plays) · \(artist)"
-    case .never: return artist
+    case .recent, .stale:
+      return history.lastPlayed(for: track.id).map { L10n.formatRelativeDate($0) }
+    case .counts:
+      return L10n.playCount(history.count(for: track.id))
+    case .never:
+      return nil
     }
   }
 }
@@ -364,23 +402,38 @@ struct StatsView: View {
 private struct StatsTrackRowView: View {
   let track: Track
   let subtitle: String
+  var subtitlePrefix: String? = nil
   let rowInsets: EdgeInsets
+  let isFavourite: Bool
   let isAvailable: Bool
+  let cursorSyncToken: Int
+  let accentColor: Color
   let showDivider: Bool
-  let onSelect: () -> Void
+  let onToggleFavourite: () -> Void
+  let onArtistTap: () -> Void
+  let onAlbumTap: (() -> Void)?
+  let onArtworkTap: () -> Void
 
   @State private var isHovered = false
 
   var body: some View {
-    Button(action: onSelect) {
-      TrackRow(track: track, subtitle: subtitle)
-        .padding(rowInsets)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.plain)
-    .disabled(!isAvailable)
+    TrackRow(
+      track: track,
+      subtitle: subtitle,
+      subtitlePrefix: subtitlePrefix,
+      trailingAccessory: isFavourite || isHovered
+        ? AnyView(favouriteButton)
+        : nil,
+      onArtistTap: onArtistTap,
+      onAlbumTap: onAlbumTap,
+      onArtworkTap: onArtworkTap,
+      isRowHovered: isHovered,
+      showsHoverPlayButton: isAvailable,
+      cursorSyncToken: cursorSyncToken
+    )
+    .padding(rowInsets)
     .frame(maxWidth: .infinity, alignment: .leading)
+    .contentShape(Rectangle())
     .background {
       if isHovered {
         Color.primary.opacity(0.045)
@@ -389,7 +442,7 @@ private struct StatsTrackRowView: View {
     }
     .overlay(alignment: .bottom) {
       if showDivider {
-        AppDivider(preset: .row(leadingIndent: 72))
+        AppDivider(leadingIndent: 72, opacity: 0.12)
           .allowsHitTesting(false)
       }
     }
@@ -404,6 +457,21 @@ private struct StatsTrackRowView: View {
     .contextMenu {
       TrackMenuItems(ids: [track.id], favouriteID: track.id)
     }
+  }
+
+  private var favouriteButton: some View {
+    Button(action: onToggleFavourite) {
+      Image(systemName: isFavourite ? "heart.fill" : "heart")
+        .font(.system(size: 12, weight: .semibold))
+        .foregroundStyle(isFavourite ? accentColor : .secondary)
+        .frame(width: 24, height: 24)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help(isFavourite ? L10n.tr("Remove from Favourites") : L10n.tr("Add to Favourites"))
+    .accessibilityLabel(
+      isFavourite ? L10n.tr("Remove from Favourites") : L10n.tr("Add to Favourites")
+    )
   }
 }
 

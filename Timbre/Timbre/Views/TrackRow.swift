@@ -67,6 +67,7 @@ struct ArtworkView: View {
 struct TrackRow: View {
   let track: Track
   var subtitle: String?
+  var subtitlePrefix: String? = nil
   var isHighlighted: Bool? = nil
   var isPlayingTrack: Bool? = nil
   var isAvailable: Bool? = nil
@@ -124,7 +125,17 @@ struct TrackRow: View {
           .truncationMode(.tail)
         if showsSubtitle {
           let subtitleLabel = subtitle ?? L10n.displayArtist(track.artist)
-          HStack(spacing: 6) {
+          HStack(spacing: 4) {
+            if let subtitlePrefix, !subtitlePrefix.isEmpty {
+              Text(subtitlePrefix)
+                .font(.subheadline)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+              Text("·")
+                .font(.subheadline)
+                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+            }
             if let onArtistTap {
               HoverLinkButton(
                 label: subtitleLabel,
