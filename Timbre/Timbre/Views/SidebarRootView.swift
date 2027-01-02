@@ -863,11 +863,10 @@ private struct LibrarySectionHeader: View {
       } label: {
         Text(L10n.tr(isEditing ? "Done" : "Edit"))
           .font(.caption.weight(.medium))
-          .foregroundStyle(.secondary)
           .padding(.horizontal, 6)
           .padding(.vertical, 2)
       }
-      .buttonStyle(SidebarFooterButtonStyle())
+      .buttonStyle(SidebarEditActionButtonStyle())
       .opacity(showAction ? 1 : 0)
       .allowsHitTesting(showAction)
       .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: showAction)
@@ -1001,6 +1000,13 @@ private struct SidebarPillButtonStyle: ButtonStyle {
       return Color.primary.opacity(0.05)
     }
     return .clear
+  }
+}
+
+private struct SidebarEditActionButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .foregroundStyle(Color.primary.opacity(configuration.isPressed ? 0.85 : 0.55))
   }
 }
 
